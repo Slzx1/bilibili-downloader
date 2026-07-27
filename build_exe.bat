@@ -1,7 +1,7 @@
 @echo off
 chcp 65001 >nul
 echo ========================================
-echo   B站视频下载工具 - 轻量化打包
+echo   VideoFetcher - 轻量化打包
 echo ========================================
 echo.
 
@@ -61,9 +61,9 @@ if "%USE_VENV%"=="1" (
 
 echo.
 echo [4/4] 打包完成
-echo 产物：dist\B站视频下载工具.exe
-for %%I in (dist\B站视频下载工具.exe) do echo 体积：%%~zI 字节
+echo 产物：dist\VideoFetcher.exe
+for %%I in (dist\VideoFetcher.exe) do echo 体积：%%~zI 字节
 echo.
-echo 使用方法：将 dist\B站视频下载工具.exe 复制到任意位置，双击即可运行。
+echo 使用方法：将 dist\VideoFetcher.exe 复制到任意位置，双击即可运行。
 echo.
 pause

@@ -1,13 +1,18 @@
 // =========================================================
 // app.js - 主逻辑：事件绑定 + 状态编排 + 模块初始化
 // 依赖：window.API（api.js）、window.UI（ui.js）
+//
+// 安卓端差异（与 PC 版相比）：
+// 1. 历史记录区被隐藏（<section id="history-section" hidden>），
+//    historyList/refreshHistoryBtn 等元素可能为 null，所有相关逻辑需判空
+// 2. 初始化时不调用 loadHistory()，下载完成时也不刷新历史
 // =========================================================
 
 document.addEventListener("DOMContentLoaded", () => {
   /* ---------- 应用状态 ---------- */
   const state = {
     parsedUrl: null, // 当前解析成功的视频 URL
-    currentES: null, // 当前下载的 EventSource，用于再次下载前关闭
+    currentES: null, // 当前下载的进度订阅对象（{ close() }），用于再次下载前关闭
     batchInterval: null, // 批次轮询定时器
   };
 
@@ -18,10 +23,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const batchUrls = document.getElementById("batch-urls");
   const batchFormatList = document.getElementById("batch-format-list");
-  const batchSubtitles = document.getElementById("batch-subtitles");
   const batchDownloadBtn = document.getElementById("batch-download-btn");
   const batchDownloadAudioBtn = document.getElementById("batch-download-audio-btn");
 
+  // 安卓端历史记录区被隐藏，这些元素可能为 null，所有使用处需判空
   const historyList = document.getElementById("history-list");
   const refreshHistoryBtn = document.getElementById("refresh-history-btn");
   const filesList = document.getElementById("files-list");
@@ -29,6 +34,28 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const biliSessdataInput = document.getElementById("bili-sessdata-input");
   const biliSaveBtn = document.getElementById("bili-save-btn");
+
+  /* ---------- 工具：错误信息阶段映射 ---------- */
+  /**
+   * 把后端 detail 中的 [stage] 前缀映射为中文阶段名，
+   * 返回 "阶段:xxx失败 - 原因" 格式；无 stage 前缀则原样返回。
+   * 映射表：fetch_page→页面抓取 / extract_info→流解析 / download→下载 / merge→合并
+   */
+  function formatStageError(msg) {
+    if (!msg || typeof msg !== "string") return msg;
+    const m = /^\[([a-z_]+)\]\s*(.*)$/i.exec(msg);
+    if (!m) return msg;
+    const stageMap = {
+      fetch_page: "页面抓取",
+      extract_info: "流解析",
+      download: "下载",
+      merge: "合并",
+    };
+    const stageName = stageMap[m[1]];
+    if (!stageName) return msg; // 未知 stage 不加前缀
+    const reason = m[2] || "未知原因";
+    return "阶段:" + stageName + "失败 - " + reason;
+  }
 
   /* ---------- 工具：读取选中清晰度 ---------- */
   function getSelectedFormatId() {
@@ -54,7 +81,7 @@ document.addEventListener("DOMContentLoaded", () => {
       state.parsedUrl = data.url || url;
       UI.renderParseResult(data);
     } catch (e) {
-      UI.showToast(e.message || "解析失败", "error");
+      UI.showToast(formatStageError(e.message || "解析失败"), "error");
       UI.clearParseResult();
       state.parsedUrl = null;
     } finally {
@@ -70,11 +97,9 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const formatId = audioOnly ? null : getSelectedFormatId();
-    const downloadSubs = audioOnly
-      ? false
-      : document.getElementById("download-subtitles")
-      ? document.getElementById("download-subtitles").checked
-      : false;
+    // 仅下载音频时清晰度无意义、字幕也不需要；否则读 checkbox（可能不存在）
+    const subsCb = !audioOnly && document.getElementById("download-subtitles");
+    const downloadSubs = subsCb ? subsCb.checked : false;
     const downloadBtn = document.getElementById(audioOnly ? "download-audio-btn" : "download-btn");
     if (downloadBtn) downloadBtn.disabled = true;
 
@@ -98,10 +123,10 @@ document.addEventListener("DOMContentLoaded", () => {
           UI.renderProgress(task_id, msg);
           if (msg.type === "completed") {
             UI.showToast(audioOnly ? "音频下载完成" : "下载完成", "success");
-            // 安卓端无历史记录模块，仅刷新文件列表
+            // 安卓端历史记录区隐藏，仅刷新文件列表
             loadFiles();
           } else if (msg.type === "error") {
-            UI.showToast(msg.error || "下载失败", "error");
+            UI.showToast(formatStageError(msg.error || "下载失败"), "error");
           }
         },
         (err) => {
@@ -117,7 +142,7 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       );
     } catch (e) {
-      UI.showToast(e.message || "下载请求失败", "error");
+      UI.showToast(formatStageError(e.message || "下载请求失败"), "error");
       if (downloadBtn) downloadBtn.disabled = false;
     }
   }
@@ -143,7 +168,7 @@ document.addEventListener("DOMContentLoaded", () => {
       .filter(Boolean);
     // 仅下载音频时清晰度无意义，强制置空；否则取 radio 选中值
     const formatId = audioOnly ? null : (getBatchFormatId() || null);
-    const downloadSubs = audioOnly ? false : batchSubtitles.checked;
+    const downloadSubs = false;
 
     if (urls.length === 0) {
       UI.showToast("请输入视频链接", "error");
@@ -157,7 +182,7 @@ document.addEventListener("DOMContentLoaded", () => {
       UI.showToast("已创建 " + count + " 个下载任务", "success");
       startBatchPolling(batch_id);
     } catch (e) {
-      UI.showToast(e.message || "批量下载失败", "error");
+      UI.showToast(formatStageError(e.message || "批量下载失败"), "error");
       batchDownloadBtn.disabled = false;
       if (batchDownloadAudioBtn) batchDownloadAudioBtn.disabled = false;
     }
@@ -179,7 +204,7 @@ document.addEventListener("DOMContentLoaded", () => {
             "批次完成：成功 " + batch.completed + "，失败 " + batch.failed,
             type
           );
-          // 安卓端无历史记录模块，仅刷新文件列表
+          // 安卓端历史记录区隐藏，仅刷新文件列表
           loadFiles();
         }
       } catch (_) {
@@ -196,7 +221,9 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   /* ---------- 历史记录 ---------- */
+  // 安卓端隐藏历史记录模块，所有方法判空 historyList
   async function loadHistory() {
+    if (!historyList) return;
     try {
       const { items } = await API.getHistory(50, 0);
       UI.renderHistory(items);
@@ -224,7 +251,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const files = await API.getFiles();
       UI.renderFiles(files);
     } catch (e) {
-      filesList.innerHTML = '<div class="empty-state">加载失败</div>';
+      if (filesList) filesList.innerHTML = '<div class="empty-state">加载失败</div>';
     }
   }
 
@@ -274,8 +301,53 @@ document.addEventListener("DOMContentLoaded", () => {
   batchDownloadBtn.addEventListener("click", () => handleBatchDownload(false));
   batchDownloadAudioBtn.addEventListener("click", () => handleBatchDownload(true));
 
-  /* ---------- 历史记录：全选 + 批量删除 ---------- */
+  /* ---------- 批量区：清晰度档位折叠开关 ---------- */
+  // 点小箭头展开/收起档位列表；选中变化时同步到标题右侧标签
+  const batchQualityToggle = document.getElementById("batch-quality-toggle");
+  const batchQualityLabel = document.getElementById("batch-quality-selected-label");
+  function syncBatchQualityLabel() {
+    if (!batchQualityLabel || !batchFormatList) return;
+    const checked = batchFormatList.querySelector('input[name="batch-quality"]:checked');
+    if (!checked) {
+      batchQualityLabel.textContent = "最高";
+      return;
+    }
+    // 从对应 label 的 .format-resolution 取文案
+    const label = checked.closest(".format-item");
+    const res = label ? label.querySelector(".format-resolution") : null;
+    batchQualityLabel.textContent = res ? res.textContent : "最高";
+  }
+  if (batchQualityToggle && batchFormatList) {
+    const toggleBatch = () => {
+      const expanded = batchQualityToggle.getAttribute("aria-expanded") === "true";
+      const newList = !expanded;
+      batchQualityToggle.setAttribute("aria-expanded", String(newList));
+      batchQualityToggle.querySelector(".collapse-arrow").textContent = newList ? "▲" : "▼";
+      batchFormatList.hidden = !newList;
+    };
+    batchQualityToggle.addEventListener("click", toggleBatch);
+    batchQualityToggle.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        toggleBatch();
+      }
+    });
+    // 选中变化时同步标签并自动收起
+    batchFormatList.addEventListener("change", (e) => {
+      if (e.target.name === "batch-quality") {
+        syncBatchQualityLabel();
+        // 选中后自动收起，避免遮挡后续操作
+        if (batchQualityToggle.getAttribute("aria-expanded") === "true") {
+          toggleBatch();
+        }
+      }
+    });
+    syncBatchQualityLabel();
+  }
+
+  /* ---------- 历史记录：全选 + 批量删除（仅 PC 端启用） ---------- */
   function updateBatchDeleteBtn() {
+    if (!historyList) return;
     const checked = historyList.querySelectorAll(".history-checkbox:checked");
     const btn = document.getElementById("history-batch-delete-btn");
     if (btn) {
@@ -325,6 +397,7 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function handleBatchDelete() {
+    if (!historyList) return;
     const checked = historyList.querySelectorAll(".history-checkbox:checked");
     if (checked.length === 0) return;
     if (!confirm("确定删除选中的 " + checked.length + " 条记录？对应本地文件也会被删除。")) return;
@@ -340,11 +413,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   if (refreshHistoryBtn) refreshHistoryBtn.addEventListener("click", loadHistory);
-  refreshFilesBtn.addEventListener("click", loadFiles);
+  if (refreshFilesBtn) refreshFilesBtn.addEventListener("click", loadFiles);
   biliSaveBtn.addEventListener("click", handleSaveBiliConfig);
 
-  /* ---------- 初始化：安卓端不加载历史记录 ---------- */
-  // loadHistory();  // 安卓端隐藏历史记录模块
+  /* ---------- 初始化 ---------- */
+  // 安卓端历史记录区隐藏，不调用 loadHistory()
+  // loadHistory();
   loadFiles();
   loadBiliConfig();
 });

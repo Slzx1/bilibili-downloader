@@ -11,7 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 
 /**
- * B站视频解析器：直接调用 B站官方 API，绕过 yt-dlp 的 412 反爬问题。
+ * B站视频解析器：直接调用 B站官方 API，避免 412 反爬问题。
  *
  * 实现思路（逆向 B站 Web 端接口流程）：
  * 1. 访问 B站首页，从响应 Cookie 获取 buvid3（B站风控指纹，无需登录）
@@ -46,7 +46,7 @@ class BiliParser(private val biliConfig: BiliConfig) {
         private val SAFE_TITLE_RE = Pattern.compile("[^\\u4e00-\\u9fffA-Za-z0-9\\s\\-_]")
 
         // 浏览器伪装头
-        private val HEADERS = mapOf(
+        internal val HEADERS = mapOf(
             "User-Agent" to "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "Accept" to "*/*",
             "Accept-Language" to "zh-CN,zh;q=0.9",

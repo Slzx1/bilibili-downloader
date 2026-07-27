@@ -1,6 +1,6 @@
-# B站视频下载工具
+# VideoFetcher
 
-一个简洁的哔哩哔哩视频下载工具，支持 Windows 桌面端和 Android 移动端。
+一个简洁的多平台视频下载工具（支持哔哩哔哩 / YouTube），提供 Windows 桌面端和 Android 移动端。
 
 ## 功能特性
 
@@ -16,7 +16,7 @@
 
 ### Windows
 
-从 [Releases](../../releases) 下载 `B站视频下载工具.exe`，双击运行即可。
+从 [Releases](../../releases) 下载 `bv-downloader.exe`，双击运行即可。
 
 - 无需安装 Python 环境，单文件可执行
 - 首次运行可能被 SmartScreen 拦截，点击"仍要运行"
@@ -34,7 +34,7 @@
 安装时需开启"允许未知来源应用"。下载文件保存在：
 
 ```
-/storage/emulated/0/Download/B站视频下载/
+/storage/emulated/0/Download/VideoFetcher/
 ```
 
 若用户拒绝存储权限，回退到 APP 私有目录 `Android/data/com.bilidown.app/files/Movies/BiliDownloads/`。
@@ -84,7 +84,7 @@ python run.py
 # 确保 ffmpeg/ffmpeg.exe 已就位
 # 执行打包脚本
 build_exe.bat
-# 产物：dist/B站视频下载工具.exe
+# 产物：dist/VideoFetcher.exe
 ```
 
 ### Android 打包

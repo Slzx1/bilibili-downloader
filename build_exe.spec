@@ -1,7 +1,7 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller 打包配置：B站视频下载工具 Windows exe。
+"""PyInstaller 打包配置：VideoFetcher Windows exe。
 
-产物：dist/B站视频下载工具/B站视频下载工具.exe
+产物：dist/VideoFetcher/VideoFetcher.exe
 双击运行 → 自动开浏览器 → 到手即用。
 
 资源说明：
@@ -84,7 +84,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name='B站视频下载工具',
+    name='VideoFetcher',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -96,5 +96,5 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
-    # icon='app.ico',  # 可选：放置图标后取消注释
+    icon='app.ico',
 )

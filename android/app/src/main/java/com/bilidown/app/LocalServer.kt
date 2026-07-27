@@ -29,14 +29,21 @@ class LocalServer(private val context: Context) {
             _port = socket.localPort
         }
 
+        // 公共组件
         val biliConfig = BiliConfig(context)
         val historyManager = HistoryManager(context)
-        val parser = BiliParser(biliConfig)
-        val downloader = BiliDownloader(context, parser, biliConfig)
-        val taskManager = TaskManager(downloader, parser, historyManager)
+        val biliParser = BiliParser(biliConfig)
+        val biliDownloader = BiliDownloader(context, biliParser, biliConfig)
+        val taskManager = TaskManager(biliParser, biliDownloader, historyManager)
 
         engine = embeddedServer(CIO, host = "127.0.0.1", port = _port) {
-            configureRoutes(context, parser, downloader, taskManager, historyManager, biliConfig)
+            configureRoutes(
+                context = context,
+                biliParser = biliParser,
+                taskManager = taskManager,
+                historyManager = historyManager,
+                biliConfig = biliConfig
+            )
         }.also { it.start(wait = false) }
 
         return _port

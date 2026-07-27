@@ -22,7 +22,7 @@ class HistoryManager(private val context: Context) {
         private const val PREFS_NAME = "bili_history"
         private const val KEY_RECORDS = "records"
         /**
-         * 下载文件存放目录：公共 Download/B站视频下载/
+         * 下载文件存放目录：公共 Download/VideoFetcher/
          * - 用户可见可管理，系统文件管理器直接可见
          * - Android 10 及以下：需 WRITE_EXTERNAL_STORAGE 权限（在 MainActivity 运行时申请）
          * - Android 11+：targetSdk 30+ 时 WRITE_EXTERNAL_STORAGE 已废弃，
@@ -33,7 +33,7 @@ class HistoryManager(private val context: Context) {
             // 优先尝试公共 Download 目录
             val publicDir = File(
                 Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "B站视频下载"
+                "VideoFetcher"
             )
             // 测试可写性：目录能创建且可写入时使用公共目录
             if (publicDir.exists() || publicDir.mkdirs()) {

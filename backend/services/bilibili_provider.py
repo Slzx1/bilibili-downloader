@@ -21,22 +21,13 @@ from urllib.parse import urlparse
 import requests
 
 from ..config import DOWNLOAD_DIR
+from ._filename_utils import safe_filename as _safe_filename
 from .bili_config import bili_config
 from .merger import merge_audio_video, convert_to_mp3, MergeError
 
 
 class BiliError(Exception):
     """B站解析或下载过程中的错误。"""
-
-
-# 文件名白名单：仅保留中文、字母、数字、空白、连字符、下划线
-# 全角标点（！：，等）会被替换为下划线，避免 ffmpeg 在 Windows 上无法识别输出格式
-_SAFE_TITLE_RE = re.compile(r'[^\u4e00-\u9fffA-Za-z0-9\s\-_]')
-
-
-def _safe_filename(title: str, fallback: str) -> str:
-    """将标题转为安全的文件名（仅含中文/字母/数字/空格/-/_）。"""
-    return _SAFE_TITLE_RE.sub("_", title or fallback)[:100].strip() or fallback
 
 
 # 浏览器伪装头
@@ -59,7 +50,7 @@ def is_bilibili(url: str) -> bool:
         netloc = urlparse(url).netloc.lower()
     except Exception:
         return False
-    return "bilibili.com" in netloc or "b23.tv" in netloc
+    return netloc.endswith("bilibili.com") or netloc.endswith("b23.tv")
 
 
 def _extract_bvid(url: str) -> str:
@@ -125,17 +116,12 @@ def _fetch_playurl(sess: requests.Session, bvid: str, cid: int, qn: int = 127) -
     return dash
 
 
-def parse_bilibili(url: str) -> dict:
-    """解析 B站视频元数据，返回与 parser.parse_video 一致的结构。
+def _fetch_view(sess: requests.Session, bvid: str) -> dict:
+    """调用 view API 获取视频基本信息（cid/aid/title/封面/UP主/时长）。
 
-    返回字段：title, thumbnail, duration, uploader, url, platform, formats, subtitles
-    formats 中每个条目的 id 即 B站清晰度 qn（如 "80"），下载时按此选择流。
-    内部字段 _dash / _bvid / _cid 供 download_bilibili 复用，避免重复请求。
+    Returns:
+        view API 的 data 字典。
     """
-    bvid = _extract_bvid(url)
-    sess = _new_session(bili_config.get_sessdata())
-
-    # 步骤1：view API 拿基本信息
     try:
         r = sess.get(
             "https://api.bilibili.com/x/web-interface/view",
@@ -150,17 +136,11 @@ def parse_bilibili(url: str) -> dict:
     if data.get("code") != 0:
         raise BiliError(f"B站 view API 返回错误：{data.get('message', '未知错误')}")
 
-    d = data["data"]
-    cid = d.get("cid")
-    aid = d.get("aid")
-    title = d.get("title", "")
-    if not cid or not aid:
-        raise BiliError("未能获取视频 cid/aid")
+    return data["data"]
 
-    # 步骤2：playurl API 拿 DASH 流（下载时复用，不再重复请求）
-    dash = _fetch_playurl(sess, bvid, cid)
 
-    # 步骤3：整理 formats 列表，按清晰度降序，同清晰度优先 avc1
+def _normalize_bili_formats(dash: dict) -> list[dict]:
+    """整理 formats 列表，按清晰度降序，同清晰度优先 avc1。"""
     video_streams = dash.get("video", []) or []
     # 按 qn 分组，每组取第一个（B站返回顺序通常 avc1 在前）
     seen_qn: dict = {}
@@ -183,6 +163,32 @@ def parse_bilibili(url: str) -> dict:
             "fps": float(v.get("frame_rate") or 0.0),
             "_base_url": v.get("baseUrl") or v.get("base_url") or "",
         })
+    return formats
+
+
+def parse_bilibili(url: str) -> dict:
+    """解析 B站视频元数据，返回与 parser.parse_video 一致的结构。
+
+    返回字段：title, thumbnail, duration, uploader, url, platform, formats, subtitles
+    formats 中每个条目的 id 即 B站清晰度 qn（如 "80"），下载时按此选择流。
+    内部字段 _dash / _bvid / _cid 供 download_bilibili 复用，避免重复请求。
+    """
+    bvid = _extract_bvid(url)
+    sess = _new_session(bili_config.get_sessdata())
+
+    # 步骤1：view API 拿基本信息
+    d = _fetch_view(sess, bvid)
+    cid = d.get("cid")
+    aid = d.get("aid")
+    title = d.get("title", "")
+    if not cid or not aid:
+        raise BiliError("未能获取视频 cid/aid")
+
+    # 步骤2：playurl API 拿 DASH 流（下载时复用，不再重复请求）
+    dash = _fetch_playurl(sess, bvid, cid)
+
+    # 步骤3：整理 formats 列表，按清晰度降序，同清晰度优先 avc1
+    formats = _normalize_bili_formats(dash)
 
     return {
         "title": title,
@@ -199,6 +205,25 @@ def parse_bilibili(url: str) -> dict:
         "_aid": aid,
         "_dash": dash,
     }
+
+
+def _pick_best_audio_url(dash: dict) -> str:
+    """从 dash 中选带宽最高的音频流 URL。"""
+    audio_streams = dash.get("audio", []) or []
+    if not audio_streams:
+        raise BiliError("无音频流")
+    audio_streams.sort(key=lambda a: a.get("bandwidth", 0), reverse=True)
+    return audio_streams[0].get("baseUrl") or audio_streams[0].get("base_url") or ""
+
+
+def _cleanup_tmpfiles(paths) -> None:
+    """清理临时分片文件（容忍不存在）。"""
+    for tmp in paths:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
 
 
 def download_bilibili(url: str, format_id, download_subtitles: bool, progress_callback) -> str:
@@ -233,11 +258,7 @@ def download_bilibili(url: str, format_id, download_subtitles: bool, progress_ca
 
     # 复用解析阶段缓存的 dash，选最高带宽音频流
     dash = info["_dash"]
-    audio_streams = dash.get("audio", []) or []
-    if not audio_streams:
-        raise BiliError("无音频流")
-    audio_streams.sort(key=lambda a: a.get("bandwidth", 0), reverse=True)
-    audio_url = audio_streams[0].get("baseUrl") or audio_streams[0].get("base_url") or ""
+    audio_url = _pick_best_audio_url(dash)
 
     # 安全文件名 + 输出路径
     safe_title = _safe_filename(info["title"], "video")
@@ -268,12 +289,7 @@ def download_bilibili(url: str, format_id, download_subtitles: bool, progress_ca
             })
         return output_path
     finally:
-        for tmp in (video_tmp, audio_tmp):
-            try:
-                if tmp.exists():
-                    tmp.unlink()
-            except OSError:
-                pass
+        _cleanup_tmpfiles((video_tmp, audio_tmp))
 
 
 def download_bilibili_audio(url: str, progress_callback) -> str:
@@ -287,11 +303,7 @@ def download_bilibili_audio(url: str, progress_callback) -> str:
     """
     info = parse_bilibili(url)
     dash = info["_dash"]
-    audio_streams = dash.get("audio", []) or []
-    if not audio_streams:
-        raise BiliError("无音频流")
-    audio_streams.sort(key=lambda a: a.get("bandwidth", 0), reverse=True)
-    audio_url = audio_streams[0].get("baseUrl") or audio_streams[0].get("base_url") or ""
+    audio_url = _pick_best_audio_url(dash)
 
     safe_title = _safe_filename(info["title"], "audio")
     output_path = str(DOWNLOAD_DIR / f"{safe_title}.mp3")
@@ -319,11 +331,7 @@ def download_bilibili_audio(url: str, progress_callback) -> str:
             })
         return output_path
     finally:
-        try:
-            if audio_tmp.exists():
-                audio_tmp.unlink()
-        except OSError:
-            pass
+        _cleanup_tmpfiles((audio_tmp,))
 
 
 def _stream_download(url: str, sess: requests.Session, dest: Path,
