@@ -1,5 +1,7 @@
 # VideoFetcher
 
+[English](README.en.md) | 简体中文
+
 一个简洁的多平台视频下载工具（支持哔哩哔哩 / YouTube），提供 Windows 桌面端和 Android 移动端。
 
 ## 功能特性
