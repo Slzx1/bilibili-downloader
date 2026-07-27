@@ -1,5 +1,5 @@
 /* =========================================================
-   视频下载工具 - 样式表
+   VideoFetcher - 样式表
    风格：简洁工具型 dashboard，蓝灰配色，功能优先
    组织：变量 → 基础 → 布局 → 按钮 → 输入 → 卡片 → 列表
         → 进度条 → 徽章 → Toast → 响应式
@@ -15,6 +15,7 @@
   /* 中性色 */
   --color-bg: #f1f5f9;
   --color-surface: #ffffff;
+  --color-surface-2: #f8fafc;
   --color-border: #e2e8f0;
   --color-border-strong: #cbd5e1;
   --color-text: #1e293b;
@@ -133,6 +134,17 @@ h4 {
   flex: 1;
 }
 
+/* 平台识别 badge 行：紧跟在 parse-bar 下方 */
+.platform-badge-row {
+  margin-top: 8px;
+}
+
+.platform-badge {
+  font-size: 12px;
+  font-weight: 500;
+  /* 颜色由 JS 内联 style 动态控制 */
+}
+
 /* ---------- 按钮 ---------- */
 .btn {
   display: inline-flex;
@@ -171,7 +183,7 @@ h4 {
   border-color: var(--color-border-strong);
 }
 .btn-secondary:hover:not(:disabled) {
-  background: #f8fafc;
+  background: var(--color-surface-2);
   border-color: var(--color-text-muted);
 }
 
@@ -247,15 +259,6 @@ h4 {
 }
 
 /* ---------- 批量区布局 ---------- */
-.batch-options {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border);
-}
-
 .batch-status {
   margin-top: 16px;
 }
@@ -265,7 +268,7 @@ h4 {
   display: flex;
   gap: 16px;
   padding: 14px;
-  background: #f8fafc;
+  background: var(--color-surface-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
 }
@@ -323,15 +326,97 @@ h4 {
   margin-bottom: 10px;
 }
 
-.format-list,
-.subtitle-list {
+/* 可折叠的子区标题（批量下载区清晰度档位选择） */
+.subsection-title-collapsible {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  padding: 6px 8px;
+  margin: 0 0 10px 0;
+  border-radius: var(--radius-sm);
+  transition: background var(--transition);
+}
+.subsection-title-collapsible:hover {
+  background: var(--color-surface);
+}
+.subsection-title-collapsible:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.collapse-arrow {
+  display: inline-block;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  transition: transform var(--transition);
+  width: 12px;
+}
+.subsection-hint {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-primary);
+  background: var(--color-surface);
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+/* 单视频清晰度列表折叠开关（小箭头按钮） */
+.format-collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  user-select: none;
+  background: transparent;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  transition: color var(--transition), border-color var(--transition);
+}
+.format-collapse-toggle:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+.format-collapse-toggle:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.format-collapse-toggle .collapse-arrow {
+  font-size: 10px;
+}
+.format-collapse-toggle .collapse-label {
+  font-weight: 500;
+}
+
+.format-list {
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.format-item,
-.subtitle-item {
+/* hidden 属性优先级修复:.format-list 的 display:flex 会覆盖 HTML hidden 属性的默认 display:none,
+   导致批量区清晰度档位列表默认展开且无法折叠。用 [hidden] 显式提升优先级。 */
+.format-list[hidden] {
+  display: none !important;
+}
+
+/* 折叠状态的单视频清晰度项:默认隐藏;
+   父级 .format-list 加 .expanded 类时显示全部。
+   用双类选择器 .format-item.format-item-collapsed 提高优先级到 0,0,2,0,
+   避免被后面 .format-item { display:flex } 覆盖。 */
+.format-item.format-item-collapsed {
+  display: none;
+}
+.format-list.expanded .format-item.format-item-collapsed {
+  display: flex;
+}
+
+.format-item {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -343,19 +428,12 @@ h4 {
   transition: border-color var(--transition), background var(--transition);
 }
 
-.format-item:hover,
-.subtitle-item:hover {
+.format-item:hover {
   border-color: var(--color-border-strong);
-  background: #f8fafc;
+  background: var(--color-surface-2);
 }
 
-.format-item input:checked ~ .format-main,
-.subtitle-item input:checked {
-  /* radio/checkbox 选中态由浏览器原生样式处理 */
-}
-
-.format-item input,
-.subtitle-item input {
+.format-item input {
   margin: 0;
   accent-color: var(--color-primary);
   width: 16px;
@@ -470,7 +548,7 @@ h4 {
   text-align: center;
   color: var(--color-text-muted);
   font-size: 13px;
-  background: #f8fafc;
+  background: var(--color-surface-2);
   border: 1px dashed var(--color-border);
   border-radius: var(--radius-sm);
 }
@@ -479,7 +557,7 @@ h4 {
 .progress-card {
   margin-top: 16px;
   padding: 14px;
-  background: #f8fafc;
+  background: var(--color-surface-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
 }
@@ -543,7 +621,7 @@ h4 {
   flex-wrap: wrap;
   gap: 16px;
   padding: 12px 14px;
-  background: #f8fafc;
+  background: var(--color-surface-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   font-size: 13px;
@@ -553,6 +631,9 @@ h4 {
   color: var(--color-text);
   font-weight: 600;
 }
+
+.batch-summary-count-success { color: var(--color-success); font-weight: 600; }
+.batch-summary-count-error { color: var(--color-error); font-weight: 600; }
 
 .task-queue {
   margin-top: 10px;
@@ -686,10 +767,6 @@ h4 {
     flex-direction: column;
   }
 
-  .batch-grid {
-    grid-template-columns: 1fr;
-  }
-
   .video-card {
     flex-direction: column;
   }
@@ -697,12 +774,6 @@ h4 {
   .video-thumb {
     width: 100%;
     height: 180px;
-  }
-
-  .batch-options {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 12px;
   }
 
   .toast-container {

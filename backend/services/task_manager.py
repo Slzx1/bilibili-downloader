@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -19,6 +20,59 @@ DOWNLOADING = "downloading"
 MERGING = "merging"
 COMPLETED = "completed"
 FAILED = "failed"
+
+
+# 批量下载的"档位"标识：以 "tier:" 前缀与具体 format_id 区分。
+# 前端批量区清晰度选项的 value 用 "tier:720" 这种形式，表示"目标 720P，
+# 后端解析视频后选高度≤720 且最接近的 format_id"。
+# value 为空字符串（最高）时不加前缀，直接走"选第一个（最高清）"逻辑。
+TIER_PREFIX = "tier:"
+
+
+def _pick_format_id_by_tier(formats: list, target_height: Optional[int]) -> Optional[str]:
+    """从解析结果的 formats 中按目标高度选最接近且 ≤ 目标的 format_id。
+
+    formats 已按分辨率降序排列（B站和 YouTube provider 均如此）。
+
+    Args:
+        formats: parse_video 返回的 formats 列表，每项含 id / resolution 等。
+        target_height: 目标高度（像素），如 720；None 表示选最高（第一个）。
+
+    Returns:
+        选中的 format_id 字符串；列表为空返回 None。
+    """
+    if not formats:
+        return None
+    if target_height is None:
+        return str(formats[0].get("id", ""))
+
+    # 解析每个 format 的高度：resolution 形如 "1920x1080" 或 "1080p"
+    def parse_height(f: dict) -> int:
+        res = str(f.get("resolution", ""))
+        # 优先 "1920x1080" 形式
+        m = re.search(r"(\d+)\s*[x×]\s*(\d+)", res)
+        if m:
+            return int(m.group(2))
+        # 退而求其次："1080p" 形式
+        m = re.search(r"(\d+)\s*p", res, re.IGNORECASE)
+        if m:
+            return int(m.group(1))
+        return 0
+
+    # 过滤出高度 ≤ target_height 的候选，并选其中最高的
+    candidates = [(f, parse_height(f)) for f in formats]
+    candidates = [(f, h) for f, h in candidates if h > 0 and h <= target_height]
+    if not candidates:
+        # 没有低于目标高度的视频流（罕见，如目标 360P 但视频只有 720P+），
+        # 回退到最低清晰度，避免下载失败
+        all_with_h = [(f, parse_height(f)) for f in formats if parse_height(f) > 0]
+        if all_with_h:
+            all_with_h.sort(key=lambda x: x[1])  # 升序，取最低
+            return str(all_with_h[0][0].get("id", ""))
+        return None
+    # 候选中选最高的（高度最大）
+    candidates.sort(key=lambda x: x[1], reverse=True)
+    return str(candidates[0][0].get("id", ""))
 
 
 class TaskManager:
@@ -155,6 +209,8 @@ class TaskManager:
 
     def _run_download(self, task_id: str) -> None:
         """在线程池中执行下载任务（同步方法，由 executor 调度）。"""
+        from .parser import parse_video
+
         task = self._tasks.get(task_id)
         if not task:
             return
@@ -195,27 +251,63 @@ class TaskManager:
                 "eta": "",
             })
 
+            # 批量下载场景：format_id 可能是 "tier:720" 形式的档位标识，
+            # 表示"目标 720P"。此时需先解析视频拿到 formats 列表，
+            # 再选高度≤目标且最接近的 format_id。
+            # 单视频下载场景：format_id 直接是 B站 qn 或 YouTube format_id，无前缀。
+            actual_format_id = format_id
+            title = url
+            platform = ""
             if audio_only:
                 from .downloader import download_audio
                 file_path = download_audio(url, progress_callback)
             else:
+                # 解析档位
+                target_height: Optional[int] = None
+                fid_str = str(format_id) if format_id is not None else ""
+                if fid_str.startswith(TIER_PREFIX):
+                    tier_val = fid_str[len(TIER_PREFIX):]
+                    try:
+                        target_height = int(tier_val)
+                    except ValueError:
+                        target_height = None
+                    actual_format_id = None  # 待解析后选定
+
+                # 若是档位格式（或解析后需选最高），先解析视频
+                # 顺便复用解析结果拿 title / platform，避免下载完后再 parse_video 一次
+                if fid_str.startswith(TIER_PREFIX) or not fid_str:
+                    try:
+                        info = parse_video(url)
+                        title = info.get("title", url)
+                        platform = info.get("platform", "")
+                        formats = info.get("formats", [])
+                        picked = _pick_format_id_by_tier(formats, target_height)
+                        if picked:
+                            actual_format_id = picked
+                    except Exception as e:
+                        # 解析失败则降级：actual_format_id 保持 None，让 downloader 选默认最高
+                        logger.warning(
+                            "批量档位解析失败,降级为默认最高 task_id=%s url=%s err=%s",
+                            task_id, url, e,
+                        )
+                        actual_format_id = None
+                else:
+                    # 单视频下载场景：format_id 已是具体 ID，但仍需解析拿 title/platform 用于历史记录
+                    try:
+                        info = parse_video(url)
+                        title = info.get("title", url)
+                        platform = info.get("platform", "")
+                    except Exception:
+                        pass
+
                 from .downloader import download_video
-                file_path = download_video(url, format_id, download_subtitles, progress_callback)
+                file_path = download_video(url, actual_format_id, download_subtitles, progress_callback)
 
             # 下载成功
             self._tasks[task_id]["status"] = COMPLETED
             self._tasks[task_id]["file_path"] = file_path
 
-            # 先写入历史记录，再广播 completed（否则前端收到 completed 刷新历史时记录还没写入）
-            title = url
-            platform = ""
-            try:
-                from .parser import parse_video
-                info = parse_video(url)
-                title = info.get("title", url)
-                platform = info.get("platform", "")
-            except Exception:
-                pass
+            # 写入历史记录（title/platform 已在上方解析时获取，避免重复请求）
             try:
                 history_manager.add_record(url=url, title=title, file_path=file_path, platform=platform)
             except Exception:

@@ -10,7 +10,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 /**
- * B站视频下载器：流式下载 DASH 流 + ffmpeg 合并/转码。
+ * VideoFetcher B站下载器：流式下载 DASH 流 + ffmpeg 合并/转码。
  *
  * 对应 Python 版 backend/services/bilibili_provider.py 的下载部分：
  * - download_bilibili()：视频+音频下载合并为 mp4
@@ -190,10 +190,8 @@ class BiliDownloader(
         val resumePos = if (dest.exists()) dest.length() else 0L
 
         val requestBuilder = Request.Builder().url(url)
-        // 浏览器伪装头（与 BiliParser 一致）
-        requestBuilder.header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
-        requestBuilder.header("Referer", "https://www.bilibili.com")
-        requestBuilder.header("Origin", "https://www.bilibili.com")
+        // 浏览器伪装头（复用 BiliParser.HEADERS 常量）
+        BiliParser.HEADERS.forEach { (k, v) -> requestBuilder.header(k, v) }
 
         if (resumePos > 0) {
             requestBuilder.header("Range", "bytes=$resumePos-")

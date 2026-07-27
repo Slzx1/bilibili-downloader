@@ -6,6 +6,7 @@
 
 const UI = {
   /* ---------- 工具：HTML 转义，防止标题等注入 ---------- */
+  // 文本与属性上下文共用：已转义引号，title="..." 等属性安全
   escapeHtml(str) {
     return String(str == null ? "" : str)
       .replace(/&/g, "&amp;")
@@ -13,10 +14,6 @@ const UI = {
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
-  },
-  // 属性上下文复用 escapeHtml（已转义引号）
-  escapeAttr(str) {
-    return UI.escapeHtml(str);
   },
 
   /* ---------- 格式化工具 ---------- */
@@ -103,7 +100,9 @@ const UI = {
     const uploader = data.uploader || "未知";
 
     // 清晰度列表（后端已按分辨率降序，默认选第一个）
+    // 超过 1 条时默认折叠，只显示第一条（最高清晰度），点小箭头展开
     const formats = data.formats || [];
+    const needCollapse = formats.length > 1;
     const formatsHtml = formats.length
       ? formats
           .map((f, i) => {
@@ -122,10 +121,14 @@ const UI = {
               .filter(Boolean)
               .join(" / ");
             const checked = i === 0 ? " checked" : "";
+            // 折叠时除第一条外都隐藏
+            const itemClass = needCollapse && i > 0
+              ? "format-item format-item-collapsed"
+              : "format-item";
             return (
-              '<label class="format-item">' +
+              '<label class="' + itemClass + '">' +
               '<input type="radio" name="format-id" value="' +
-              UI.escapeAttr(f.id) +
+              UI.escapeHtml(f.id) +
               '"' +
               checked +
               " />" +
@@ -151,31 +154,23 @@ const UI = {
           .join("")
       : '<div class="empty-state">无可用清晰度</div>';
 
-    // 可用字幕（信息展示，非勾选）
+    // 折叠开关(小箭头),仅在需要折叠时显示
+    const collapseToggleHtml = needCollapse
+      ? '<div class="format-collapse-toggle" id="format-collapse-toggle" role="button" tabindex="0" aria-expanded="false">' +
+        '<span class="collapse-arrow">▼</span>' +
+        '<span class="collapse-label">显示全部 ' + formats.length + ' 个清晰度</span>' +
+        "</div>"
+      : "";
+
+    // 可用字幕（信息展示，非勾选）- Android 端隐藏字幕 UI，保留变量但不渲染
     const subs = data.subtitles || [];
-    const subsHtml = subs.length
-      ? subs
-          .map((s) => {
-            const cls = s.auto_generated ? "badge badge-auto" : "badge";
-            const suffix = s.auto_generated ? " · 自动" : "";
-            return (
-              '<span class="' +
-              cls +
-              '">' +
-              UI.escapeHtml(s.name || s.lang) +
-              suffix +
-              "</span>"
-            );
-          })
-          .join("")
-      : '<span class="empty-state">无可用字幕</span>';
 
     el.innerHTML =
       '<div class="section-head"><h2 class="section-title">解析结果</h2></div>' +
       '<div class="video-card">' +
       (data.thumbnail
         ? '<img class="video-thumb" src="' +
-          UI.escapeAttr(data.thumbnail) +
+          UI.escapeHtml(data.thumbnail) +
           '" alt="封面" onerror="this.remove()" />'
         : "") +
       '<div class="video-info">' +
@@ -183,9 +178,6 @@ const UI = {
       UI.escapeHtml(data.title || "未知标题") +
       "</h3>" +
       '<div class="video-meta">' +
-      '<span class="badge badge-platform">' +
-      UI.escapeHtml(platform) +
-      "</span>" +
       "<span>作者：" +
       UI.escapeHtml(uploader) +
       "</span>" +
@@ -200,22 +192,43 @@ const UI = {
       '<div class="format-list">' +
       formatsHtml +
       "</div>" +
-      "</div>" +
-      '<div class="subsection">' +
-      '<div class="subsection-title">可用字幕</div>' +
-      '<div class="video-meta">' +
-      subsHtml +
-      "</div>" +
+      collapseToggleHtml +
       "</div>" +
       '<div class="download-bar">' +
-      '<label class="checkbox-label">' +
-      '<input type="checkbox" id="download-subtitles" />' +
-      "<span>下载字幕</span>" +
-      "</label>" +
       '<button id="download-btn" class="btn btn-primary" type="button">下载视频</button>' +
       '<button id="download-audio-btn" class="btn btn-secondary" type="button">下载音频</button>' +
       "</div>" +
       '<div id="progress-container"></div>';
+
+    // 绑定清晰度折叠开关：点小箭头展开/收起
+    const toggle = document.getElementById("format-collapse-toggle");
+    if (toggle) {
+      const formatList = el.querySelector(".format-list");
+      const toggleCollapse = () => {
+        const expanded = toggle.getAttribute("aria-expanded") === "true";
+        const newList = !expanded;
+        toggle.setAttribute("aria-expanded", String(newList));
+        toggle.querySelector(".collapse-arrow").textContent = newList ? "▲" : "▼";
+        toggle.querySelector(".collapse-label").textContent = newList
+          ? "收起清晰度列表"
+          : "显示全部 " + formats.length + " 个清晰度";
+        // 用父级 class 控制,CSS 自动响应
+        if (formatList) {
+          if (newList) {
+            formatList.classList.add("expanded");
+          } else {
+            formatList.classList.remove("expanded");
+          }
+        }
+      };
+      toggle.addEventListener("click", toggleCollapse);
+      toggle.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          toggleCollapse();
+        }
+      });
+    }
   },
 
   /** 清空解析结果区 */
@@ -299,12 +312,12 @@ const UI = {
         return (
           '<div class="task-queue-item">' +
           '<span class="task-queue-url" title="' +
-          UI.escapeAttr(url) +
+          UI.escapeHtml(url) +
           '">' +
           UI.escapeHtml(url) +
           "</span>" +
           '<span class="badge badge-' +
-          UI.escapeAttr(status) +
+          UI.escapeHtml(status) +
           '">' +
           UI.escapeHtml(statusText) +
           "</span>" +
@@ -365,23 +378,18 @@ const UI = {
         (item) =>
           '<div class="list-item">' +
           '<input type="checkbox" class="history-checkbox" data-id="' +
-          UI.escapeAttr(item.id) +
+          UI.escapeHtml(item.id) +
           '" />' +
           '<div class="list-item-main">' +
           '<span class="list-item-title" title="' +
-          UI.escapeAttr(item.title || "") +
+          UI.escapeHtml(item.title || "") +
           '">' +
           UI.escapeHtml(item.title || item.url || "未知") +
           "</span>" +
           '<div class="list-item-meta">' +
-          (item.platform
-            ? '<span class="badge badge-platform">' +
-              UI.escapeHtml(item.platform) +
-              "</span>"
-            : "") +
           (item.url
             ? '<span title="' +
-              UI.escapeAttr(item.url) +
+              UI.escapeHtml(item.url) +
               '">' +
               UI.escapeHtml(item.url) +
               "</span>"
@@ -392,7 +400,7 @@ const UI = {
           "</div>" +
           "</div>" +
           '<button class="btn btn-danger btn-sm history-delete" data-id="' +
-          UI.escapeAttr(item.id) +
+          UI.escapeHtml(item.id) +
           '" type="button">删除</button>' +
           "</div>"
       )
@@ -418,7 +426,7 @@ const UI = {
           '<div class="list-item">' +
           '<div class="list-item-main">' +
           '<span class="list-item-title" title="' +
-          UI.escapeAttr(f.name || "") +
+          UI.escapeHtml(f.name || "") +
           '">' +
           UI.escapeHtml(f.name || "未知文件") +
           "</span>" +
@@ -438,7 +446,7 @@ const UI = {
 
   /* ---------- 渲染：Toast 提示 ---------- */
   /**
-   * 右上角浮层提示，3 秒自动消失。
+   * 右上角浮层提示。info/success 3 秒消失，error 10 秒（方便复制错误信息）。
    * @param {string} message
    * @param {string} type - info / success / error
    */

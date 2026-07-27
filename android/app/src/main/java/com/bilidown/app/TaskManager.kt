@@ -2,10 +2,8 @@ package com.bilidown.app
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
@@ -27,8 +25,8 @@ import java.util.concurrent.ConcurrentHashMap
  * - 每个任务有多个订阅者 Channel，SSE 路由从中接收消息
  */
 class TaskManager(
-    private val downloader: BiliDownloader,
-    private val parser: BiliParser,
+    private val biliParser: BiliParser,
+    private val biliDownloader: BiliDownloader,
     private val historyManager: HistoryManager
 ) {
     companion object {
@@ -237,12 +235,21 @@ class TaskManager(
                 type = "progress", status = DOWNLOADING, percent = 0
             ))
 
+            // 校验链接：仅支持 B站
+            if (!biliParser.isBilibili(url)) {
+                throw IllegalArgumentException("不支持的视频链接，仅支持 B站链接")
+            }
+
             // 执行下载
             val filePath = if (audioOnly) {
-                downloader.downloadAudio(url, progressCallback)
+                biliDownloader.downloadAudio(url, progressCallback)
             } else {
-                downloader.downloadVideo(url, formatId, progressCallback)
+                biliDownloader.downloadVideo(url, formatId, progressCallback)
             }
+
+            // 复用解析结果中的标题（写历史记录用）
+            val info = try { biliParser.parse(url) } catch (e: Exception) { null }
+            val infoTitle = info?.title ?: url
 
             // 下载成功
             taskInfo.status = taskInfo.status.copy(
@@ -252,19 +259,10 @@ class TaskManager(
 
             // 先写入历史记录，再广播 completed
             // （否则前端收到 completed 刷新历史时记录还没写入）
-            var title = url
-            var platform = ""
-            try {
-                val info = parser.parse(url)
-                title = info.title
-                platform = info.platform
-            } catch (e: Exception) {
-                // 解析失败不影响历史记录写入
-            }
             try {
                 historyManager.addRecord(
-                    url = url, title = title,
-                    filePath = filePath, platform = platform
+                    url = url, title = infoTitle,
+                    filePath = filePath, platform = "bilibili"
                 )
             } catch (e: Exception) {
                 // 历史记录写入失败不影响任务完成

@@ -7,7 +7,7 @@ document.addEventListener("DOMContentLoaded", () => {
   /* ---------- 应用状态 ---------- */
   const state = {
     parsedUrl: null, // 当前解析成功的视频 URL
-    currentES: null, // 当前下载的 EventSource，用于再次下载前关闭
+    currentES: null, // 当前下载的进度订阅对象（{ close() }），用于再次下载前关闭
     batchInterval: null, // 批次轮询定时器
   };
 
@@ -29,6 +29,68 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const biliSessdataInput = document.getElementById("bili-sessdata-input");
   const biliSaveBtn = document.getElementById("bili-save-btn");
+
+  const platformBadge = document.getElementById("platform-badge");
+
+  /* ---------- 工具：平台识别 + badge 更新 ---------- */
+  /**
+   * 根据 URL 判断平台：youtube / bilibili / unknown。
+   * 仅用于前端 badge 展示，不影响 API 调用（后端按 URL 自动分发）。
+   */
+  function detectPlatform(url) {
+    const u = (url || "").toLowerCase();
+    if (u.includes("youtube.com") || u.includes("youtu.be")) {
+      return "youtube";
+    }
+    if (u.includes("bilibili.com") || u.includes("b23.tv")) {
+      return "bilibili";
+    }
+    return "unknown";
+  }
+
+  /**
+   * 更新平台 badge：根据平台设置文案与品牌色。
+   * YouTube 红 #FF0000，B站粉 #FB7299，未识别灰 #888。
+   */
+  function updatePlatformBadge(url) {
+    if (!platformBadge) return;
+    const platform = detectPlatform(url);
+    if (platform === "youtube") {
+      platformBadge.textContent = "YouTube 模式";
+      platformBadge.style.background = "#ffecec";
+      platformBadge.style.color = "#FF0000";
+    } else if (platform === "bilibili") {
+      platformBadge.textContent = "B站模式";
+      platformBadge.style.background = "#fff0f4";
+      platformBadge.style.color = "#FB7299";
+    } else {
+      platformBadge.textContent = "自动识别";
+      platformBadge.style.background = "#f1f5f9";
+      platformBadge.style.color = "#888";
+    }
+  }
+
+  /* ---------- 工具：错误信息阶段映射 ---------- */
+  /**
+   * 把后端 detail 中的 [stage] 前缀映射为中文阶段名，
+   * 返回 "阶段:xxx失败 - 原因" 格式；无 stage 前缀则原样返回。
+   * 映射表：fetch_page→页面抓取 / extract_info→流解析 / download→下载 / merge→合并
+   */
+  function formatStageError(msg) {
+    if (!msg || typeof msg !== "string") return msg;
+    const m = /^\[([a-z_]+)\]\s*(.*)$/i.exec(msg);
+    if (!m) return msg;
+    const stageMap = {
+      fetch_page: "页面抓取",
+      extract_info: "流解析",
+      download: "下载",
+      merge: "合并",
+    };
+    const stageName = stageMap[m[1]];
+    if (!stageName) return msg; // 未知 stage 不加前缀
+    const reason = m[2] || "未知原因";
+    return "阶段:" + stageName + "失败 - " + reason;
+  }
 
   /* ---------- 工具：读取选中清晰度 ---------- */
   function getSelectedFormatId() {
@@ -54,7 +116,7 @@ document.addEventListener("DOMContentLoaded", () => {
       state.parsedUrl = data.url || url;
       UI.renderParseResult(data);
     } catch (e) {
-      UI.showToast(e.message || "解析失败", "error");
+      UI.showToast(formatStageError(e.message || "解析失败"), "error");
       UI.clearParseResult();
       state.parsedUrl = null;
     } finally {
@@ -70,13 +132,10 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     const formatId = audioOnly ? null : getSelectedFormatId();
-    const downloadSubs = audioOnly
-      ? false
-      : document.getElementById("download-subtitles")
-      ? document.getElementById("download-subtitles").checked
-      : false;
-    const downloadBtn = document.getElementById(audioOnly ? "download-audio-btn" : "download-btn");
-    if (downloadBtn) downloadBtn.disabled = true;
+    // 仅下载音频时清晰度无意义、字幕也不需要；否则读 checkbox（可能不存在）
+    const subsCb = !audioOnly && document.getElementById("download-subtitles");
+    const downloadSubs = subsCb ? subsCb.checked : false;
+    setSingleDownloadBtns(true);
 
     closeCurrentES();
     try {
@@ -101,7 +160,7 @@ document.addEventListener("DOMContentLoaded", () => {
             loadHistory();
             loadFiles();
           } else if (msg.type === "error") {
-            UI.showToast(msg.error || "下载失败", "error");
+            UI.showToast(formatStageError(msg.error || "下载失败"), "error");
           }
         },
         (err) => {
@@ -110,15 +169,12 @@ document.addEventListener("DOMContentLoaded", () => {
         () => {
           // 流结束：恢复按钮
           state.currentES = null;
-          const vBtn = document.getElementById("download-btn");
-          const aBtn = document.getElementById("download-audio-btn");
-          if (vBtn) vBtn.disabled = false;
-          if (aBtn) aBtn.disabled = false;
+          setSingleDownloadBtns(false);
         }
       );
     } catch (e) {
-      UI.showToast(e.message || "下载请求失败", "error");
-      if (downloadBtn) downloadBtn.disabled = false;
+      UI.showToast(formatStageError(e.message || "下载请求失败"), "error");
+      setSingleDownloadBtns(false);
     }
   }
 
@@ -149,17 +205,15 @@ document.addEventListener("DOMContentLoaded", () => {
       UI.showToast("请输入视频链接", "error");
       return;
     }
-    batchDownloadBtn.disabled = true;
-    if (batchDownloadAudioBtn) batchDownloadAudioBtn.disabled = true;
+    setBatchBtns(true);
     stopBatchPolling();
     try {
       const { batch_id, count } = await API.batch(urls, formatId, downloadSubs, audioOnly);
       UI.showToast("已创建 " + count + " 个下载任务", "success");
       startBatchPolling(batch_id);
     } catch (e) {
-      UI.showToast(e.message || "批量下载失败", "error");
-      batchDownloadBtn.disabled = false;
-      if (batchDownloadAudioBtn) batchDownloadAudioBtn.disabled = false;
+      UI.showToast(formatStageError(e.message || "批量下载失败"), "error");
+      setBatchBtns(false);
     }
   }
 
@@ -172,8 +226,7 @@ document.addEventListener("DOMContentLoaded", () => {
         UI.renderBatchStatus(batch);
         if (batch.completed + batch.failed >= batch.total) {
           stopBatchPolling();
-          batchDownloadBtn.disabled = false;
-          if (batchDownloadAudioBtn) batchDownloadAudioBtn.disabled = false;
+          setBatchBtns(false);
           const type = batch.failed > 0 ? "error" : "success";
           UI.showToast(
             "批次完成：成功 " + batch.completed + "，失败 " + batch.failed,
@@ -256,10 +309,26 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
+  /* ---------- 下载按钮禁用 helper ---------- */
+  const setSingleDownloadBtns = (disabled) => {
+    const v = document.getElementById("download-btn");
+    const a = document.getElementById("download-audio-btn");
+    if (v) v.disabled = disabled;
+    if (a) a.disabled = disabled;
+  };
+  const setBatchBtns = (disabled) => {
+    batchDownloadBtn.disabled = disabled;
+    if (batchDownloadAudioBtn) batchDownloadAudioBtn.disabled = disabled;
+  };
+
   /* ---------- 事件绑定 ---------- */
   parseBtn.addEventListener("click", handleParse);
   urlInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter") handleParse();
+  });
+  // URL 输入实时识别平台并更新 badge（不影响后端调用，后端按 URL 自动分发）
+  urlInput.addEventListener("input", () => {
+    updatePlatformBadge(urlInput.value);
   });
 
   // 解析结果区事件委托：下载按钮
@@ -273,6 +342,37 @@ document.addEventListener("DOMContentLoaded", () => {
 
   batchDownloadBtn.addEventListener("click", () => handleBatchDownload(false));
   batchDownloadAudioBtn.addEventListener("click", () => handleBatchDownload(true));
+
+  /* ---------- 批量区：清晰度档位折叠开关 ---------- */
+  // 点小箭头展开/收起档位列表；选中变化时同步到标题右侧标签
+  const batchQualityToggle = document.getElementById("batch-quality-toggle");
+  const batchQualityLabel = document.getElementById("batch-quality-selected-label");
+  function syncBatchQualityLabel() {
+    if (!batchQualityLabel || !batchFormatList) return;
+    const checked = batchFormatList.querySelector('input[name="batch-quality"]:checked');
+    if (!checked) {
+      batchQualityLabel.textContent = "最高";
+      return;
+    }
+    // 从对应 label 的 .format-resolution 取文案
+    const label = checked.closest(".format-item");
+    const res = label ? label.querySelector(".format-resolution") : null;
+    batchQualityLabel.textContent = res ? res.textContent : "最高";
+  }
+  if (batchQualityToggle && batchFormatList) {
+    const toggleBatch = UI.bindCollapseToggle(batchQualityToggle, batchFormatList);
+    // 选中变化时同步标签并自动收起
+    batchFormatList.addEventListener("change", (e) => {
+      if (e.target.name === "batch-quality") {
+        syncBatchQualityLabel();
+        // 选中后自动收起，避免遮挡后续操作
+        if (batchQualityToggle.getAttribute("aria-expanded") === "true") {
+          toggleBatch();
+        }
+      }
+    });
+    syncBatchQualityLabel();
+  }
 
   /* ---------- 历史记录：全选 + 批量删除 ---------- */
   function updateBatchDeleteBtn() {
@@ -344,4 +444,6 @@ document.addEventListener("DOMContentLoaded", () => {
   loadHistory();
   loadFiles();
   loadBiliConfig();
+  // 初始化平台 badge 为"自动识别"
+  updatePlatformBadge(urlInput.value);
 });

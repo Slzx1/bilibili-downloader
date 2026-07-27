@@ -56,11 +56,6 @@ const API = {
     });
   },
 
-  /** GET /api/tasks/{task_id}：查询单任务状态 */
-  getTaskStatus(task_id) {
-    return this._request("/api/tasks/" + encodeURIComponent(task_id));
-  },
-
   /** GET /api/batch/{batch_id}：查询批次状态汇总 */
   getBatchStatus(batch_id) {
     return this._request("/api/batch/" + encodeURIComponent(batch_id));

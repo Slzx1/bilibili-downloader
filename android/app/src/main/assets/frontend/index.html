@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>视频下载工具</title>
+  <title>VideoFetcher</title>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
@@ -13,14 +13,14 @@
   <div class="container">
     <!-- 顶部：标题 + URL 输入 + 解析按钮 -->
     <header class="app-header">
-      <h1 class="app-title">视频下载工具</h1>
-      <p class="app-subtitle">支持哔哩哔哩视频下载</p>
+      <h1 class="app-title">VideoFetcher</h1>
+      <p class="app-subtitle">哔哩哔哩视频下载工具</p>
       <div class="parse-bar">
         <input
           type="text"
           id="url-input"
           class="input input-block"
-          placeholder="粘贴视频链接，按回车或点击解析"
+          placeholder="粘贴 B站视频链接，按回车或点击解析"
           autocomplete="off"
         />
         <button id="parse-btn" class="btn btn-primary" type="button">解析</button>
@@ -41,69 +41,62 @@
           id="batch-urls"
           class="input input-textarea"
           rows="5"
-          placeholder="https://www.bilibili.com/video/BV1KvLS64EK1&#10;https://www.bilibili.com/video/BVxxxxxxxxxx"
+          placeholder="https://www.bilibili.com/video/BVxxxxxxxxxx"
         ></textarea>
       </div>
       <div class="subsection">
-        <div class="subsection-title">选择清晰度</div>
-        <p class="bili-settings-hint">未配置 SESSDATA 时仅 360P/480P 可用；配置普通账号解锁 720P/1080P，大会员解锁 1080P+/4K。所选档位不可用时后端自动降级到最高可用。</p>
-        <div class="format-list" id="batch-format-list">
+        <div class="subsection-title subsection-title-collapsible" id="batch-quality-toggle" role="button" tabindex="0" aria-expanded="false">
+          <span class="collapse-arrow">▼</span>
+          <span>选择清晰度档位</span>
+          <span class="subsection-hint" id="batch-quality-selected-label">最高</span>
+        </div>
+        <p class="bili-settings-hint">每个视频解析后，自动选择高度 ≤ 所选档位且最接近的清晰度；若该视频无满足档位的流则降级到最低可用清晰度，避免下载失败。</p>
+        <div class="format-list" id="batch-format-list" hidden>
           <label class="format-item">
             <input type="radio" name="batch-quality" value="" checked />
             <span class="format-main">
               <span class="format-resolution">最高</span>
-              <span class="format-detail">(自动选可用最高)</span>
+              <span class="format-detail">自动选可用最高</span>
             </span>
           </label>
           <label class="format-item">
-            <input type="radio" name="batch-quality" value="16" />
+            <input type="radio" name="batch-quality" value="tier:360" />
             <span class="format-main">
               <span class="format-resolution">360P</span>
-              <span class="format-detail">匿名可用</span>
+              <span class="format-detail">流畅</span>
             </span>
           </label>
           <label class="format-item">
-            <input type="radio" name="batch-quality" value="32" />
+            <input type="radio" name="batch-quality" value="tier:480" />
             <span class="format-main">
               <span class="format-resolution">480P</span>
-              <span class="format-detail">匿名可用</span>
+              <span class="format-detail">标清</span>
             </span>
           </label>
           <label class="format-item">
-            <input type="radio" name="batch-quality" value="64" />
+            <input type="radio" name="batch-quality" value="tier:720" />
             <span class="format-main">
               <span class="format-resolution">720P</span>
-              <span class="format-detail">需登录</span>
+              <span class="format-detail">高清</span>
             </span>
           </label>
           <label class="format-item">
-            <input type="radio" name="batch-quality" value="80" />
+            <input type="radio" name="batch-quality" value="tier:1080" />
             <span class="format-main">
               <span class="format-resolution">1080P</span>
-              <span class="format-detail">需登录</span>
+              <span class="format-detail">全高清</span>
             </span>
           </label>
           <label class="format-item">
-            <input type="radio" name="batch-quality" value="112" />
+            <input type="radio" name="batch-quality" value="tier:1440" />
             <span class="format-main">
               <span class="format-resolution">1080P+</span>
-              <span class="format-detail">需大会员</span>
-            </span>
-          </label>
-          <label class="format-item">
-            <input type="radio" name="batch-quality" value="120" />
-            <span class="format-main">
-              <span class="format-resolution">4K</span>
-              <span class="format-detail">需大会员</span>
+              <span class="format-detail">2K</span>
             </span>
           </label>
         </div>
       </div>
       <div class="download-bar">
-        <label class="checkbox-label">
-          <input type="checkbox" id="batch-subtitles" />
-          <span>下载字幕</span>
-        </label>
         <button id="batch-download-btn" class="btn btn-primary" type="button">下载视频</button>
         <button id="batch-download-audio-btn" class="btn btn-secondary" type="button">下载音频</button>
       </div>
@@ -129,7 +122,7 @@
       </div>
     </section>
 
-    <!-- 安卓端隐藏历史记录模块（后端仍保留写入，不影响主流程） -->
+    <!-- 历史记录区：安卓端隐藏（后端仍保留写入，不影响主流程） -->
     <section id="history-section" class="section" hidden></section>
 
     <!-- 已下载文件区：本地文件清单 -->
@@ -144,7 +137,7 @@
     </section>
 
     <footer class="app-footer">
-      <span>视频下载工具 · 仅用于个人学习与合法内容下载</span>
+      <span>VideoFetcher · 仅用于个人学习与合法内容下载</span>
     </footer>
   </div>
 

@@ -53,11 +53,12 @@ private val sseJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
  * 配置所有 HTTP 路由：静态资源 + /api/ 接口。
  *
  * 路由结构与现有 Python FastAPI 版完全一致，前端 api.js 零改动。
+ *
+ * 注：下载由 taskManager 调度，无需直接持有 downloader 引用。
  */
 fun Application.configureRoutes(
     context: Context,
-    parser: BiliParser,
-    downloader: BiliDownloader,
+    biliParser: BiliParser,
     taskManager: TaskManager,
     historyManager: HistoryManager,
     biliConfig: BiliConfig
@@ -90,10 +91,18 @@ fun Application.configureRoutes(
             post("/parse") {
                 val req = call.receive<ParseRequest>()
                 try {
-                    val info = parser.parse(req.url)
-                    call.respond(parser.toParseResult(info))
-                } catch (e: BiliParser.BiliError) {
-                    call.respond(HttpStatusCode.BadRequest, mapOf("detail" to (e.message ?: "解析失败")))
+                    if (!biliParser.isBilibili(req.url)) {
+                        call.respond(HttpStatusCode.BadRequest, mapOf(
+                            "detail" to "不支持的视频链接，仅支持 B站链接"
+                        ))
+                        return@post
+                    }
+                    val info = biliParser.parse(req.url)
+                    call.respond(biliParser.toParseResult(info))
+                } catch (e: Exception) {
+                    call.respond(HttpStatusCode.BadRequest, mapOf(
+                        "detail" to (e.message ?: "解析失败")
+                    ))
                 }
             }
 

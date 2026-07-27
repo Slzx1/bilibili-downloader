@@ -17,7 +17,7 @@
 -keep class com.arthenica.ffmpegkit.** { *; }
 
 # kotlinx.serialization：保留 @Serializable 类的 serializer
--keepattributes *Annotation*, InnerClasses
+-keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
 -dontnote kotlinx.serialization.AnnotationsKt
 -keepclassmembers class kotlinx.serialization.json.** {
     *** Companion;
@@ -35,3 +35,10 @@
     kotlinx.serialization.KSerializer serializer(...);
 }
 -keep @kotlinx.serialization.Serializable class com.bilidown.app.** { *; }
+
+# 保留应用所有 public 类与方法（Ktor 路由通过反射调用顶层函数 configureRoutes）
+-keep class com.bilidown.app.** { *; }
+
+# 保留 Kotlin 元数据（Ktor 反射查找路由需要）
+-keep class kotlin.Metadata { *; }
+-keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeVisibleTypeAnnotations

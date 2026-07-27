@@ -4,8 +4,37 @@
 // 通过 window.UI 全局暴露。
 // =========================================================
 
+/**
+ * 绑定折叠开关：点击或 Enter/Space 切换 aria-expanded，
+ * 同步 .collapse-arrow 文本为 ▲/▼，并切换目标元素的 hidden 属性。
+ * @param {HTMLElement} toggleEl - 触发器元素（含 aria-expanded 属性）
+ * @param {HTMLElement} targetEl - 被折叠的目标元素
+ * @param {Function} [onToggle] - 可选回调，传入新的展开状态
+ * @returns {Function} toggle - 返回 toggle 函数，供调用方外部触发
+ */
+function bindCollapseToggle(toggleEl, targetEl, onToggle) {
+  const toggle = () => {
+    const expanded = toggleEl.getAttribute("aria-expanded") === "true";
+    const newList = !expanded;
+    toggleEl.setAttribute("aria-expanded", String(newList));
+    const arrow = toggleEl.querySelector(".collapse-arrow");
+    if (arrow) arrow.textContent = newList ? "▲" : "▼";
+    targetEl.hidden = !newList;
+    if (onToggle) onToggle(newList);
+  };
+  toggleEl.addEventListener("click", toggle);
+  toggleEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      toggle();
+    }
+  });
+  return toggle;
+}
+
 const UI = {
   /* ---------- 工具：HTML 转义，防止标题等注入 ---------- */
+  // 文本与属性上下文共用：已转义引号，title="..." 等属性安全
   escapeHtml(str) {
     return String(str == null ? "" : str)
       .replace(/&/g, "&amp;")
@@ -13,10 +42,6 @@ const UI = {
       .replace(/>/g, "&gt;")
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
-  },
-  // 属性上下文复用 escapeHtml（已转义引号）
-  escapeAttr(str) {
-    return UI.escapeHtml(str);
   },
 
   /* ---------- 格式化工具 ---------- */
@@ -103,7 +128,9 @@ const UI = {
     const uploader = data.uploader || "未知";
 
     // 清晰度列表（后端已按分辨率降序，默认选第一个）
+    // 超过 1 条时默认折叠，只显示第一条（最高清晰度），点小箭头展开
     const formats = data.formats || [];
+    const needCollapse = formats.length > 1;
     const formatsHtml = formats.length
       ? formats
           .map((f, i) => {
@@ -122,10 +149,14 @@ const UI = {
               .filter(Boolean)
               .join(" / ");
             const checked = i === 0 ? " checked" : "";
+            // 折叠时除第一条外都隐藏
+            const itemClass = needCollapse && i > 0
+              ? "format-item format-item-collapsed"
+              : "format-item";
             return (
-              '<label class="format-item">' +
+              '<label class="' + itemClass + '">' +
               '<input type="radio" name="format-id" value="' +
-              UI.escapeAttr(f.id) +
+              UI.escapeHtml(f.id) +
               '"' +
               checked +
               " />" +
@@ -151,6 +182,14 @@ const UI = {
           .join("")
       : '<div class="empty-state">无可用清晰度</div>';
 
+    // 折叠开关(小箭头),仅在需要折叠时显示
+    const collapseToggleHtml = needCollapse
+      ? '<div class="format-collapse-toggle" id="format-collapse-toggle" role="button" tabindex="0" aria-expanded="false">' +
+        '<span class="collapse-arrow">▼</span>' +
+        '<span class="collapse-label">显示全部 ' + formats.length + ' 个清晰度</span>' +
+        "</div>"
+      : "";
+
     // 可用字幕（信息展示，非勾选）
     const subs = data.subtitles || [];
     const subsHtml = subs.length
@@ -175,7 +214,7 @@ const UI = {
       '<div class="video-card">' +
       (data.thumbnail
         ? '<img class="video-thumb" src="' +
-          UI.escapeAttr(data.thumbnail) +
+          UI.escapeHtml(data.thumbnail) +
           '" alt="封面" onerror="this.remove()" />'
         : "") +
       '<div class="video-info">' +
@@ -200,6 +239,7 @@ const UI = {
       '<div class="format-list">' +
       formatsHtml +
       "</div>" +
+      collapseToggleHtml +
       "</div>" +
       '<div class="subsection">' +
       '<div class="subsection-title">可用字幕</div>' +
@@ -216,6 +256,27 @@ const UI = {
       '<button id="download-audio-btn" class="btn btn-secondary" type="button">下载音频</button>' +
       "</div>" +
       '<div id="progress-container"></div>';
+
+    // 绑定清晰度折叠开关：点小箭头展开/收起
+    // 单视频清晰度列表用 .expanded 类控制子项显隐（非整体 hidden），
+    // 故 targetEl 传占位元素，实际显隐在 onToggle 里用 .expanded 类控制
+    const toggle = document.getElementById("format-collapse-toggle");
+    if (toggle) {
+      const formatList = el.querySelector(".format-list");
+      bindCollapseToggle(toggle, document.createElement("div"), (newList) => {
+        toggle.querySelector(".collapse-label").textContent = newList
+          ? "收起清晰度列表"
+          : "显示全部 " + formats.length + " 个清晰度";
+        // 用父级 class 控制,CSS 自动响应
+        if (formatList) {
+          if (newList) {
+            formatList.classList.add("expanded");
+          } else {
+            formatList.classList.remove("expanded");
+          }
+        }
+      });
+    }
   },
 
   /** 清空解析结果区 */
@@ -299,12 +360,12 @@ const UI = {
         return (
           '<div class="task-queue-item">' +
           '<span class="task-queue-url" title="' +
-          UI.escapeAttr(url) +
+          UI.escapeHtml(url) +
           '">' +
           UI.escapeHtml(url) +
           "</span>" +
           '<span class="badge badge-' +
-          UI.escapeAttr(status) +
+          UI.escapeHtml(status) +
           '">' +
           UI.escapeHtml(statusText) +
           "</span>" +
@@ -318,10 +379,10 @@ const UI = {
       "<span>总数：<strong>" +
       total +
       "</strong></span>" +
-      '<span>完成：<strong style="color:var(--color-success)">' +
+      '<span>完成：<strong class="batch-summary-count-success">' +
       completed +
       "</strong></span>" +
-      '<span>失败：<strong style="color:var(--color-error)">' +
+      '<span>失败：<strong class="batch-summary-count-error">' +
       failed +
       "</strong></span>" +
       "<span>进度：<strong>" +
@@ -365,11 +426,11 @@ const UI = {
         (item) =>
           '<div class="list-item">' +
           '<input type="checkbox" class="history-checkbox" data-id="' +
-          UI.escapeAttr(item.id) +
+          UI.escapeHtml(item.id) +
           '" />' +
           '<div class="list-item-main">' +
           '<span class="list-item-title" title="' +
-          UI.escapeAttr(item.title || "") +
+          UI.escapeHtml(item.title || "") +
           '">' +
           UI.escapeHtml(item.title || item.url || "未知") +
           "</span>" +
@@ -381,7 +442,7 @@ const UI = {
             : "") +
           (item.url
             ? '<span title="' +
-              UI.escapeAttr(item.url) +
+              UI.escapeHtml(item.url) +
               '">' +
               UI.escapeHtml(item.url) +
               "</span>"
@@ -392,7 +453,7 @@ const UI = {
           "</div>" +
           "</div>" +
           '<button class="btn btn-danger btn-sm history-delete" data-id="' +
-          UI.escapeAttr(item.id) +
+          UI.escapeHtml(item.id) +
           '" type="button">删除</button>' +
           "</div>"
       )
@@ -418,7 +479,7 @@ const UI = {
           '<div class="list-item">' +
           '<div class="list-item-main">' +
           '<span class="list-item-title" title="' +
-          UI.escapeAttr(f.name || "") +
+          UI.escapeHtml(f.name || "") +
           '">' +
           UI.escapeHtml(f.name || "未知文件") +
           "</span>" +
@@ -438,7 +499,7 @@ const UI = {
 
   /* ---------- 渲染：Toast 提示 ---------- */
   /**
-   * 右上角浮层提示，3 秒自动消失。
+   * 右上角浮层提示。info/success 3 秒消失，error 10 秒（方便复制错误信息）。
    * @param {string} message
    * @param {string} type - info / success / error
    */
@@ -459,5 +520,7 @@ const UI = {
     }, duration);
   },
 };
+
+UI.bindCollapseToggle = bindCollapseToggle;
 
 window.UI = UI;
