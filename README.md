@@ -10,13 +10,13 @@
 - **高清解锁**：配置 SESSDATA cookie 解锁登录态清晰度（720P+）
 - **批量下载**：多链接批量任务，实时进度推送
 - **实时进度**：SSE（Server-Sent Events）推送下载进度
-- **轻量设计**：Windows 端 94MB，Android 端 29MB
+- **轻量设计**：Windows 端 48MB，Android 端 29MB
 
 ## 下载安装
 
 ### Windows
 
-从 [Releases](../../releases) 下载 `bv-downloader.exe`，双击运行即可。
+从 [Releases](../../releases) 下载 `VideoFetcher.exe`，双击运行即可。
 
 - 无需安装 Python 环境，单文件可执行
 - 首次运行可能被 SmartScreen 拦截，点击"仍要运行"
@@ -28,8 +28,10 @@
 
 | 文件 | 适用设备 |
 |------|---------|
-| `app-arm64-v8a-release.apk` | 64 位机型（推荐，绝大多数现代手机） |
-| `app-armeabi-v7a-release.apk` | 32 位机型（老旧设备兼容） |
+| `VideoFetcher-arm64-v8a.apk` | 64 位机型（推荐，绝大多数现代手机） |
+| `VideoFetcher-armeabi-v7a.apk` | 32 位机型（老旧设备兼容） |
+
+> Android 端仅支持 B站下载；YouTube 下载仅在 Windows 端提供。
 
 安装时需开启"允许未知来源应用"。下载文件保存在：
 
@@ -136,10 +138,16 @@ gradlew.bat assembleRelease
 ├── backend/                # Python FastAPI 后端
 │   ├── config.py           # 配置（路径、ffmpeg 查找）
 │   ├── main.py             # 应用入口
-│   ├── routes.py           # API 路由
-│   ├── schemas.py          # 数据模型
+│   ├── api/                # API 层
+│   │   ├── routes.py       # API 路由
+│   │   └── schemas.py      # 数据模型
 │   └── services/           # 业务服务
 │       ├── bilibili_provider.py  # B站解析+下载
+│       ├── youtube_provider.py   # YouTube 解析+下载（yt-dlp）
+│       ├── _filename_utils.py    # 文件名安全化公共工具
+│       ├── downloader.py         # 下载分发（按平台调用 provider）
+│       ├── parser.py             # 解析分发（按平台调用 provider）
+│       ├── merger.py             # ffmpeg 合并/转码
 │       ├── bili_config.py        # SESSDATA 持久化
 │       ├── history.py            # 下载历史
 │       └── task_manager.py       # 任务调度+SSE
@@ -150,7 +158,7 @@ gradlew.bat assembleRelease
 │       ├── api.js          # API 封装 + SSE 订阅
 │       ├── ui.js           # UI 渲染
 │       └── app.js          # 主逻辑
-├── android/                # Android 原生 APP
+├── android/                # Android 原生 APP（仅 B站）
 │   └── app/src/main/
 │       ├── java/com/bilidown/app/   # Kotlin 源码
 │       ├── assets/frontend/         # 前端资源（与 frontend/ 同步）
