@@ -14,7 +14,7 @@ import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
-import io.ktor.server.response.respondFile
+import io.ktor.server.response.respondOutputStream
 import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
@@ -73,7 +73,8 @@ fun Application.configureRoutes(
     biliAuth: BiliAuth,
     taskManager: TaskManager,
     historyManager: HistoryManager,
-    biliConfig: BiliConfig
+    biliConfig: BiliConfig,
+    onEnsureStoragePermission: suspend () -> Boolean = { true }
 ) {
     install(ContentNegotiation) {
         json(Json {
@@ -163,9 +164,10 @@ fun Application.configureRoutes(
                 }
             }
 
-            // 创建单视频 / 单分P下载任务
+            // 创建单视频 / 单分P下载任务（Android 6–9 按需申请存储权限）
             post("/download") {
                 val req = call.receive<DownloadRequest>()
+                onEnsureStoragePermission()
                 val taskId = taskManager.createTask(
                     url = req.url,
                     formatId = req.format_id,
@@ -187,7 +189,7 @@ fun Application.configureRoutes(
                 call.respond(mapOf("task_id" to taskId, "status" to task.status))
             }
 
-            // 批量下载 / 多分P批量下载
+            // 批量下载 / 多分P批量下载（Android 6–9 按需申请存储权限）
             post("/batch") {
                 val req = call.receive<BatchRequest>()
                 val urls = req.urls.map { it.trim() }.filter { it.isNotEmpty() }
@@ -195,6 +197,7 @@ fun Application.configureRoutes(
                     call.respond(HttpStatusCode.BadRequest, mapOf("detail" to "URL 列表为空"))
                     return@post
                 }
+                onEnsureStoragePermission()
                 val pages = req.pages?.filter { it >= 1 }?.takeIf { it.isNotEmpty() }
                 val (batchId, count) = taskManager.createBatch(
                     urls = urls,
@@ -319,18 +322,26 @@ fun Application.configureRoutes(
 
             get("/files/{filename}/download") {
                 val filename = call.parameters["filename"] ?: ""
-                val file = historyManager.getFileByName(filename)
-                if (file == null) {
+                val openable = historyManager.openFileByName(filename)
+                if (openable == null) {
                     call.respond(HttpStatusCode.NotFound, mapOf("detail" to "文件不存在"))
+                    return@get
+                }
+                val stream = openable.openStream()
+                if (stream == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("detail" to "无法读取文件"))
                     return@get
                 }
                 call.response.header(
                     HttpHeaders.ContentDisposition,
                     ContentDisposition.Attachment.withParameter(
-                        ContentDisposition.Parameters.FileName, file.name
+                        ContentDisposition.Parameters.FileName, openable.name
                     ).toString()
                 )
-                call.respondFile(file)
+                val ct = ContentType.parse(openable.mimeType)
+                call.respondOutputStream(ct) {
+                    stream.use { input -> input.copyTo(this, bufferSize = 64 * 1024) }
+                }
             }
 
             delete("/files/{filename}") {

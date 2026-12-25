@@ -1,10 +1,8 @@
 package com.bilidown.app
 
 import android.content.Context
-import android.os.Environment
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -15,28 +13,6 @@ class HistoryManager(private val context: Context) {
     companion object {
         private const val PREFS_NAME = "bili_history"
         private const val KEY_RECORDS = "records"
-
-        fun getDownloadDir(context: Context): File {
-            val publicDir = File(
-                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-                "VideoFetcher"
-            )
-            if (publicDir.exists() || publicDir.mkdirs()) {
-                val testFile = File(publicDir, ".write_test")
-                try {
-                    if (testFile.createNewFile()) {
-                        testFile.delete()
-                        return publicDir
-                    }
-                } catch (_: Exception) {}
-            }
-            val fallbackDir = File(
-                context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
-                "BiliDownloads"
-            )
-            if (!fallbackDir.exists()) fallbackDir.mkdirs()
-            return fallbackDir
-        }
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -84,7 +60,7 @@ class HistoryManager(private val context: Context) {
             writeAll(records)
             filePath = target.file_path
         }
-        deleteFile(filePath)
+        MediaStorageHelper.deleteByPathOrUri(context, filePath)
         return true
     }
 
@@ -101,42 +77,27 @@ class HistoryManager(private val context: Context) {
             filesToDelete = toDelete.map { it.file_path }
             count = toDelete.size
         }
-        filesToDelete.forEach { deleteFile(it) }
+        filesToDelete.forEach { MediaStorageHelper.deleteByPathOrUri(context, it) }
         return count
     }
 
     fun getFiles(): List<FileInfo> {
-        val dir = getDownloadDir(context)
-        val files = dir.listFiles()?.filter { it.isFile && it.name != ".gitkeep" } ?: emptyList()
-        return files.map { f ->
+        return MediaStorageHelper.listFiles(context).map { entry ->
             FileInfo(
-                name = f.name,
-                size = f.length(),
-                path = f.absolutePath,
-                mtime = f.lastModified() / 1000
+                name = entry.name,
+                size = entry.size,
+                path = entry.pathOrUri,
+                mtime = entry.mtimeSec
             )
-        }.sortedByDescending { it.mtime }
+        }
     }
 
-    fun getFileByName(filename: String): File? {
-        if (filename.isBlank() || "/" in filename || "\\" in filename || filename == "." || filename == "..") {
-            return null
-        }
-        val dir = getDownloadDir(context).canonicalFile
-        val target = File(dir, filename).canonicalFile
-        if (!target.path.startsWith(dir.path + File.separator) || !target.isFile) {
-            return null
-        }
-        return target
+    fun openFileByName(filename: String): MediaStorageHelper.OpenableFile? {
+        return MediaStorageHelper.openByName(context, filename)
     }
 
     fun deleteFileByName(filename: String): Boolean {
-        val target = getFileByName(filename) ?: return false
-        return try {
-            target.delete()
-        } catch (_: Exception) {
-            false
-        }
+        return MediaStorageHelper.deleteByName(context, filename)
     }
 
     private fun readAll(): List<HistoryRecord> {
@@ -152,15 +113,5 @@ class HistoryManager(private val context: Context) {
     private fun writeAll(records: List<HistoryRecord>) {
         val jsonStr = json.encodeToString(ListSerializer(HistoryRecord.serializer()), records)
         prefs.edit().putString(KEY_RECORDS, jsonStr).apply()
-    }
-
-    private fun deleteFile(filePath: String) {
-        try {
-            val dir = getDownloadDir(context).canonicalFile
-            val target = File(filePath).canonicalFile
-            if (target.path.startsWith(dir.path + File.separator) && target.isFile) {
-                target.delete()
-            }
-        } catch (_: Exception) {}
     }
 }

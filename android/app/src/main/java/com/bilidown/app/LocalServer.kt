@@ -6,7 +6,10 @@ import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import java.net.ServerSocket
 
-class LocalServer(private val context: Context) {
+class LocalServer(
+    private val context: Context,
+    private val onEnsureStoragePermission: suspend () -> Boolean = { true }
+) {
 
     private var engine: ApplicationEngine? = null
     private var _port: Int = 0
@@ -35,7 +38,8 @@ class LocalServer(private val context: Context) {
                 biliAuth = biliAuth,
                 taskManager = taskManager,
                 historyManager = historyManager,
-                biliConfig = biliConfig
+                biliConfig = biliConfig,
+                onEnsureStoragePermission = onEnsureStoragePermission
             )
         }.also { it.start(wait = false) }
 

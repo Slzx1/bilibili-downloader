@@ -24,17 +24,6 @@ class BiliDownloader(
         private const val PROGRESS_INTERVAL_MS = 200L
     }
 
-    private fun uniqueFile(dir: File, stem: String, ext: String): File {
-        var candidate = File(dir, "$stem$ext")
-        if (!candidate.exists()) return candidate
-        var idx = 1
-        while (true) {
-            candidate = File(dir, "$stem ($idx)$ext")
-            if (!candidate.exists()) return candidate
-            idx++
-        }
-    }
-
     private fun buildStem(info: BiliParser.ParseInfo, fallback: String): String {
         val base = info.title.ifEmpty { fallback }
         return if (info.pages.size > 1) {
@@ -74,13 +63,12 @@ class BiliDownloader(
             ?: throw BiliParser.BiliError("清晰度 ${selected.resolution} 无视频流 URL")
         val audioUrl = parser.getBestAudioUrl(info.dash)
 
-        val outputDir = HistoryManager.getDownloadDir(context)
-        val outputPath = uniqueFile(outputDir, buildStem(info, "video"), ".mp4").absolutePath
-
         val tmpId = UUID.randomUUID().toString().take(8)
         val videoTmp = File(context.cacheDir, "bili_${tmpId}_v.mp4")
         val audioTmp = File(context.cacheDir, "bili_${tmpId}_a.m4a")
+        val mergedTmp = File(context.cacheDir, "bili_${tmpId}_out.mp4")
         val client = newDownloadClient()
+        val stem = buildStem(info, "video")
 
         try {
             streamDownload(videoUrl, client, videoTmp, progressCallback, 0, 82, "视频")
@@ -89,13 +77,14 @@ class BiliDownloader(
             progressCallback?.invoke(
                 ProgressInfo(status = "merging", percent = 95, speed = "合并中", eta = "")
             )
-            FFmpegHelper.mergeAudioVideo(videoTmp.absolutePath, audioTmp.absolutePath, outputPath)
-            return outputPath
+            FFmpegHelper.mergeAudioVideo(videoTmp.absolutePath, audioTmp.absolutePath, mergedTmp.absolutePath)
+            return MediaStorageHelper.publishFile(context, mergedTmp, stem, ".mp4")
         } catch (e: FFmpegHelper.FFmpegError) {
             throw BiliParser.BiliError(e.message ?: "ffmpeg 合并失败")
         } finally {
             videoTmp.delete()
             audioTmp.delete()
+            mergedTmp.delete()
         }
     }
 
@@ -108,24 +97,24 @@ class BiliDownloader(
         val info = parsedInfo ?: parser.parse(url, page = page)
         val audioUrl = parser.getBestAudioUrl(info.dash)
 
-        val outputDir = HistoryManager.getDownloadDir(context)
-        val outputPath = uniqueFile(outputDir, buildStem(info, "audio"), ".mp3").absolutePath
-
         val tmpId = UUID.randomUUID().toString().take(8)
         val audioTmp = File(context.cacheDir, "bili_${tmpId}_a.m4a")
+        val mp3Tmp = File(context.cacheDir, "bili_${tmpId}_out.mp3")
         val client = newDownloadClient()
+        val stem = buildStem(info, "audio")
 
         try {
             streamDownload(audioUrl, client, audioTmp, progressCallback, 0, 90, "音频")
             progressCallback?.invoke(
                 ProgressInfo(status = "merging", percent = 90, speed = "转码 MP3", eta = "")
             )
-            FFmpegHelper.convertToMp3(audioTmp.absolutePath, outputPath)
-            return outputPath
+            FFmpegHelper.convertToMp3(audioTmp.absolutePath, mp3Tmp.absolutePath)
+            return MediaStorageHelper.publishFile(context, mp3Tmp, stem, ".mp3")
         } catch (e: FFmpegHelper.FFmpegError) {
             throw BiliParser.BiliError(e.message ?: "ffmpeg 转码失败")
         } finally {
             audioTmp.delete()
+            mp3Tmp.delete()
         }
     }
 
