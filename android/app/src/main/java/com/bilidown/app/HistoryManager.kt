@@ -64,14 +64,14 @@ class HistoryManager(private val context: Context) {
         return record
     }
 
-    fun getHistory(limit: Int = 50, offset: Int = 0): Map<String, Any> {
+    fun getHistory(limit: Int = 50, offset: Int = 0): HistoryResponse {
         synchronized(lock) {
             val records = readAll().sortedByDescending { it.time }
             val total = records.size
             val safeOffset = offset.coerceAtLeast(0)
             val safeLimit = limit.coerceAtLeast(0)
             val items = records.drop(safeOffset).take(safeLimit)
-            return mapOf("total" to total, "items" to items)
+            return HistoryResponse(total = total, items = items)
         }
     }
 

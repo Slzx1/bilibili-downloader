@@ -195,13 +195,20 @@
       setFn(i, 6, i % 2 === 0);
     }
 
-    // Alignment patterns
+    // Alignment patterns (only skip the 3 finder corners, never skip centers on timing lines)
     const aligns = ALIGN_POS[version];
+    const lastAlign = aligns.length - 1;
     for (let i = 0; i < aligns.length; i++) {
       for (let j = 0; j < aligns.length; j++) {
+        if (
+          (i === 0 && j === 0) ||
+          (i === 0 && j === lastAlign) ||
+          (i === lastAlign && j === 0)
+        ) {
+          continue;
+        }
         const cr = aligns[i];
         const cc = aligns[j];
-        if (fn[cr][cc]) continue;
         for (let dr = -2; dr <= 2; dr++) {
           for (let dc = -2; dc <= 2; dc++) {
             const dist = Math.max(Math.abs(dr), Math.abs(dc));
@@ -346,7 +353,7 @@
     return bestGrid;
   }
 
-  function toSvg(text, quietZone = 3) {
+  function toSvg(text, quietZone = 4) {
     const bytes = encodeUTF8(String(text || ""));
     const version = pickVersion(bytes.length);
     const codewords = buildCodewords(bytes, version);

@@ -139,17 +139,17 @@ class TaskManager(
 
     fun getTaskStatus(taskId: String): TaskStatus? = tasks[taskId]?.status
 
-    fun getBatchStatus(batchId: String): Map<String, Any>? {
+    fun getBatchStatus(batchId: String): BatchStatusResponse? {
         val taskIds = batches[batchId] ?: return null
         val taskList = taskIds.mapNotNull { tasks[it]?.status }
         val completed = taskList.count { it.status == COMPLETED }
         val failed = taskList.count { it.status == FAILED }
-        return mapOf(
-            "batch_id" to batchId,
-            "total" to taskList.size,
-            "completed" to completed,
-            "failed" to failed,
-            "tasks" to taskList
+        return BatchStatusResponse(
+            batch_id = batchId,
+            total = taskList.size,
+            completed = completed,
+            failed = failed,
+            tasks = taskList
         )
     }
 

@@ -62,7 +62,10 @@ class BiliParser(private val biliConfig: BiliConfig) {
         val mUrl = URL_RE.matcher(text)
         if (mUrl.find()) return mUrl.group().trimEnd('.', ',', ';', ':', '!', '?', '，', '。', '；', '：', '！', '？')
         val mBare = BARE_DOMAIN_RE.matcher(text)
-        if (mBare.find()) return "https://" + mBare.group(1).trimEnd('.', ',', ';', ':', '!', '?', '，', '。', '；', '：', '！', '？')
+        if (mBare.find()) {
+            val bare = mBare.group(1) ?: ""
+            return "https://" + bare.trimEnd('.', ',', ';', ':', '!', '?', '，', '。', '；', '：', '！', '？')
+        }
         val mBv = BVID_RE.matcher(text)
         if (mBv.find()) return "https://www.bilibili.com/video/${mBv.group()}"
         return text

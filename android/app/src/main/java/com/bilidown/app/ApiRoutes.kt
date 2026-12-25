@@ -109,11 +109,11 @@ fun Application.configureRoutes(
 
             get("/health") {
                 call.respond(
-                    mapOf(
-                        "ok" to true,
-                        "ffmpeg" to true,
-                        "platforms" to listOf("bilibili"),
-                        "can_open_folder" to false
+                    HealthResponse(
+                        ok = true,
+                        ffmpeg = true,
+                        platforms = listOf("bilibili"),
+                        can_open_folder = false
                     )
                 )
             }
@@ -135,9 +135,9 @@ fun Application.configureRoutes(
                     biliConfig.setDisclaimerDismissed(req.disclaimer_dismissed)
                 }
                 call.respond(
-                    mapOf(
-                        "ok" to true,
-                        "disclaimer_dismissed" to biliConfig.isDisclaimerDismissed()
+                    SettingsSaveResponse(
+                        ok = true,
+                        disclaimer_dismissed = biliConfig.isDisclaimerDismissed()
                     )
                 )
             }
@@ -203,7 +203,7 @@ fun Application.configureRoutes(
                     audioOnly = req.audio_only,
                     pages = pages
                 )
-                call.respond(mapOf("batch_id" to batchId, "count" to count))
+                call.respond(BatchCreateResponse(batch_id = batchId, count = count))
             }
 
             // 查询任务状态

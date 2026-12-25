@@ -148,3 +148,38 @@ data class AppSettings(
     val can_open_folder: Boolean = false,
     val ffmpeg: Boolean = true
 )
+
+@Serializable
+data class SettingsSaveResponse(
+    val ok: Boolean = true,
+    val disclaimer_dismissed: Boolean = false
+)
+
+@Serializable
+data class HealthResponse(
+    val ok: Boolean = true,
+    val ffmpeg: Boolean = true,
+    val platforms: List<String> = listOf("bilibili"),
+    val can_open_folder: Boolean = false
+)
+
+@Serializable
+data class HistoryResponse(
+    val total: Int,
+    val items: List<HistoryRecord>
+)
+
+@Serializable
+data class BatchCreateResponse(
+    val batch_id: String,
+    val count: Int
+)
+
+@Serializable
+data class BatchStatusResponse(
+    val batch_id: String,
+    val total: Int,
+    val completed: Int,
+    val failed: Int,
+    val tasks: List<TaskStatus>
+)
