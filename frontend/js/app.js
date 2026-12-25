@@ -630,27 +630,36 @@ document.addEventListener("DOMContentLoaded", () => {
     state.biliUser = status;
     const loggedIn = !!(status && status.logged_in);
 
-    // 顶栏账号胶囊
+    // 顶栏账号入口：已登录仅显示头像（避免长昵称挤占导航栏），完整昵称在弹窗内展示
     accountDot.className = "status-dot";
+    accountBtn.classList.remove("is-avatar-only");
+    accountBtn.removeAttribute("title");
     if (loggedIn) {
-      accountDot.classList.add(status.need_refresh ? "is-warn" : "is-online");
-      accountLabel.textContent = status.uname || "已登录";
+      if (status.uname) accountBtn.title = status.uname;
       if (status.face) {
+        accountBtn.classList.add("is-avatar-only");
         accountAvatar.src = status.face;
         accountAvatar.hidden = false;
+        accountLabel.hidden = true;
+        accountDot.classList.add(status.need_refresh ? "is-warn" : "is-online");
         accountDot.hidden = !status.need_refresh;
       } else {
         accountAvatar.hidden = true;
+        accountLabel.hidden = false;
+        accountLabel.textContent = "已登录";
+        accountDot.classList.add(status.need_refresh ? "is-warn" : "is-online");
         accountDot.hidden = false;
       }
     } else if (status && status.expired) {
       accountDot.classList.add("is-warn");
       accountDot.hidden = false;
       accountAvatar.hidden = true;
+      accountLabel.hidden = false;
       accountLabel.textContent = "已过期";
     } else {
       accountDot.hidden = false;
       accountAvatar.hidden = true;
+      accountLabel.hidden = false;
       accountLabel.textContent = "登录";
     }
 
