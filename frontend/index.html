@@ -3,161 +3,287 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="VideoFetcher - 简洁高效的哔哩哔哩与 YouTube 视频、分P及音频下载工具" />
   <title>VideoFetcher</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M16 7v12m0 0l-4.5-4.5M16 19l4.5-4.5M9 23h14' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("vf_theme");
+        var dark = saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+      } catch (_) {}
+    })();
+  </script>
   <link rel="stylesheet" href="css/style.css" />
 </head>
 <body>
-  <!-- Toast 提示浮层容器（右上角） -->
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <div class="container">
-    <!-- 顶部：标题 + URL 输入 + 解析按钮 -->
-    <header class="app-header">
-      <h1 class="app-title">VideoFetcher</h1>
-      <p class="app-subtitle">支持哔哩哔哩 / YouTube 视频下载</p>
-      <div class="parse-bar">
-        <input
-          type="text"
-          id="url-input"
-          class="input input-block"
-          placeholder="粘贴视频链接，按回车或点击解析"
-          autocomplete="off"
-        />
-        <button id="parse-btn" class="btn btn-primary" type="button">解析</button>
-      </div>
-      <!-- 平台识别 badge：根据 URL 实时显示当前平台模式 -->
-      <div class="platform-badge-row">
-        <span id="platform-badge" class="badge platform-badge" style="background:#f1f5f9;color:#888;">自动识别</span>
+  <div class="app-shell">
+    <!-- 顶部栏：品牌 + 分段导航 + 账号/设置/主题 -->
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v12m0 0l-4.5-4.5M12 15l4.5-4.5"/>
+              <path d="M5 19h14"/>
+            </svg>
+          </span>
+          <h1 class="brand-name">VideoFetcher</h1>
+        </div>
+
+        <nav class="nav-tabs" role="tablist" aria-label="功能导航">
+          <button class="nav-tab is-active" id="tab-btn-single" data-tab="single" role="tab" aria-selected="true" type="button">下载</button>
+          <button class="nav-tab" id="tab-btn-batch" data-tab="batch" role="tab" aria-selected="false" type="button">批量</button>
+          <button class="nav-tab" id="tab-btn-library" data-tab="library" role="tab" aria-selected="false" type="button">记录</button>
+        </nav>
+
+        <div class="topbar-actions">
+          <button id="account-btn" class="account-pill" type="button" aria-label="B站账号">
+            <span class="status-dot" id="account-dot"></span>
+            <img id="account-avatar" class="account-avatar" alt="" referrerpolicy="no-referrer" hidden />
+            <span id="account-label" class="account-label">登录</span>
+          </button>
+
+          <button id="settings-btn" class="icon-btn" type="button" title="设置" aria-label="设置">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+
+          <button id="theme-toggle-btn" class="icon-btn" type="button" title="切换主题" aria-label="切换主题">
+            <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
+            </svg>
+            <svg class="icon-moon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+          </button>
+        </div>
       </div>
     </header>
 
-    <!-- 解析结果区：视频信息卡片 + 清晰度列表 + 字幕勾选 + 下载按钮 -->
-    <section id="parse-result" class="section" hidden></section>
-
-    <!-- 批量下载区：多 URL 文本域 + 队列状态 -->
-    <section id="batch-section" class="section">
-      <div class="section-head">
-        <h2 class="section-title">批量下载</h2>
-      </div>
-      <div class="form-group">
-        <label class="form-label" for="batch-urls">多个视频链接（每行一个，支持 B站 / YouTube 混合）</label>
-        <textarea
-          id="batch-urls"
-          class="input input-textarea"
-          rows="5"
-          placeholder="https://www.bilibili.com/video/BVxxxxxxxxxx&#10;https://www.youtube.com/watch?v=xxxxxxxxxxx"
-        ></textarea>
-      </div>
-      <div class="subsection">
-        <div class="subsection-title subsection-title-collapsible" id="batch-quality-toggle" role="button" tabindex="0" aria-expanded="false">
-          <span class="collapse-arrow">▼</span>
-          <span>选择清晰度档位</span>
-          <span class="subsection-hint" id="batch-quality-selected-label">最高</span>
+    <!-- 主内容区 -->
+    <main class="main-content">
+      <!-- 面板 1：单视频 / 分P 下载 -->
+      <section id="panel-single" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-single">
+        <div class="search-card">
+          <div class="url-field">
+            <span id="platform-tag" class="platform-tag" hidden></span>
+            <input
+              type="text"
+              id="url-input"
+              class="url-input"
+              placeholder="粘贴链接或 BV 号"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="clear-url-btn" class="field-icon-btn" type="button" title="清空" aria-label="清空" hidden>
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                <path d="M18 6L6 18M6 6l12 12"/>
+              </svg>
+            </button>
+            <button id="paste-url-btn" class="field-icon-btn" type="button" title="粘贴" aria-label="粘贴">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="9" y="9" width="13" height="13" rx="2"/>
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+              </svg>
+            </button>
+          </div>
+          <button id="parse-btn" class="btn btn-primary parse-submit" type="button">解析</button>
         </div>
-        <p class="bili-settings-hint">每个视频解析后，自动选择高度 ≤ 所选档位且最接近的清晰度；若该视频无满足档位的流则降级到最低可用清晰度，避免下载失败。</p>
-        <div class="format-list" id="batch-format-list" hidden>
-          <label class="format-item">
-            <input type="radio" name="batch-quality" value="" checked />
-            <span class="format-main">
-              <span class="format-resolution">最高</span>
-              <span class="format-detail">自动选可用最高</span>
-            </span>
-          </label>
-          <label class="format-item">
-            <input type="radio" name="batch-quality" value="tier:360" />
-            <span class="format-main">
-              <span class="format-resolution">360P</span>
-              <span class="format-detail">流畅</span>
-            </span>
-          </label>
-          <label class="format-item">
-            <input type="radio" name="batch-quality" value="tier:480" />
-            <span class="format-main">
-              <span class="format-resolution">480P</span>
-              <span class="format-detail">标清</span>
-            </span>
-          </label>
-          <label class="format-item">
-            <input type="radio" name="batch-quality" value="tier:720" />
-            <span class="format-main">
-              <span class="format-resolution">720P</span>
-              <span class="format-detail">高清</span>
-            </span>
-          </label>
-          <label class="format-item">
-            <input type="radio" name="batch-quality" value="tier:1080" />
-            <span class="format-main">
-              <span class="format-resolution">1080P</span>
-              <span class="format-detail">全高清</span>
-            </span>
-          </label>
-          <label class="format-item">
-            <input type="radio" name="batch-quality" value="tier:1440" />
-            <span class="format-main">
-              <span class="format-resolution">1080P+</span>
-              <span class="format-detail">2K</span>
-            </span>
-          </label>
+
+        <!-- 解析结果与进度容器 -->
+        <div id="parse-result" class="result-card" hidden></div>
+      </section>
+
+      <!-- 面板 2：批量下载 -->
+      <section id="panel-batch" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-batch" hidden>
+        <div class="surface-card">
+          <textarea
+            id="batch-urls"
+            class="textarea"
+            rows="6"
+            placeholder="每行一个链接"
+            spellcheck="false"
+          ></textarea>
+
+          <div class="action-bar batch-toolbar">
+            <div class="toolbar-left">
+              <select id="batch-quality-select" class="select" aria-label="清晰度">
+                <option value="">最高画质</option>
+                <option value="tier:1440">2K / 1080P+</option>
+                <option value="tier:1080">1080P</option>
+                <option value="tier:720">720P</option>
+                <option value="tier:480">480P</option>
+                <option value="tier:360">360P</option>
+              </select>
+
+              <label class="toggle-check">
+                <input type="checkbox" id="batch-subtitles" />
+                <span>字幕</span>
+              </label>
+            </div>
+
+            <div class="toolbar-right">
+              <button id="batch-download-audio-btn" class="btn btn-secondary" type="button">仅音频</button>
+              <button id="batch-download-btn" class="btn btn-primary" type="button">下载视频</button>
+            </div>
+          </div>
+
+          <div id="batch-status" class="batch-status" hidden></div>
         </div>
-      </div>
-      <div class="download-bar">
-        <label class="checkbox-label">
-          <input type="checkbox" id="batch-subtitles" />
-          <span>下载字幕</span>
-        </label>
-        <button id="batch-download-btn" class="btn btn-primary" type="button">下载视频</button>
-        <button id="batch-download-audio-btn" class="btn btn-secondary" type="button">下载音频</button>
-      </div>
-      <!-- 批次队列状态容器 -->
-      <div id="batch-status" class="batch-status"></div>
-    </section>
+      </section>
 
-    <!-- B站登录设置区：配置 SESSDATA 解锁 1080P 及以上清晰度 -->
-    <section id="bili-settings-section" class="section">
-      <div class="section-head">
-        <h2 class="section-title">B站登录设置</h2>
-      </div>
-      <p class="bili-settings-hint">配置 SESSDATA cookie 解锁 1080P 及以上清晰度。获取方式：浏览器登录 B站 → F12 → Application → Cookies → www.bilibili.com → SESSDATA 复制值。</p>
-      <div class="parse-bar">
-        <input
-          type="password"
-          id="bili-sessdata-input"
-          class="input"
-          placeholder="粘贴 SESSDATA 值"
-          autocomplete="off"
-        />
-        <button id="bili-save-btn" class="btn btn-primary" type="button">保存</button>
-      </div>
-    </section>
+      <!-- 面板 3：记录与本地文件 -->
+      <section id="panel-library" class="tab-panel" role="tabpanel" aria-labelledby="tab-btn-library" hidden>
+        <div class="surface-card">
+          <div class="library-head">
+            <div class="segmented" role="tablist" aria-label="记录视图">
+              <button class="seg-btn is-active" id="lib-tab-history" data-lib="history" role="tab" aria-selected="true" type="button">历史</button>
+              <button class="seg-btn" id="lib-tab-files" data-lib="files" role="tab" aria-selected="false" type="button">本地文件</button>
+            </div>
 
-    <!-- 历史记录区：列表 + 删除按钮 -->
-    <section id="history-section" class="section">
-      <div class="section-head">
-        <h2 class="section-title">历史记录</h2>
-        <button id="refresh-history-btn" class="btn btn-ghost btn-sm" type="button">刷新</button>
-      </div>
-      <div id="history-list" class="list">
-        <div class="empty-state">加载中…</div>
-      </div>
-    </section>
+            <div class="library-actions">
+              <button id="open-dir-btn" class="btn btn-ghost btn-sm" type="button" hidden>
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
+                </svg>
+                <span>打开目录</span>
+              </button>
+              <button id="refresh-library-btn" class="icon-btn icon-btn-sm" type="button" title="刷新" aria-label="刷新">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M23 4v6h-6"/>
+                  <path d="M1 20v-6h6"/>
+                  <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+                </svg>
+              </button>
+            </div>
+          </div>
 
-    <!-- 已下载文件区：本地文件清单 -->
-    <section id="files-section" class="section">
-      <div class="section-head">
-        <h2 class="section-title">已下载文件</h2>
-        <button id="refresh-files-btn" class="btn btn-ghost btn-sm" type="button">刷新</button>
-      </div>
-      <div id="files-list" class="list">
-        <div class="empty-state">加载中…</div>
-      </div>
-    </section>
+          <div id="history-view">
+            <div id="history-list" class="item-list"></div>
+          </div>
 
-    <footer class="app-footer">
-      <span>VideoFetcher · 仅用于个人学习与合法内容下载</span>
-    </footer>
+          <div id="files-view" hidden>
+            <div id="files-list" class="item-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
   </div>
 
-  <!-- 脚本按依赖顺序加载：api → ui → app -->
+  <!-- 账号与设置弹窗 -->
+  <div id="settings-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <div class="segmented" role="tablist">
+          <button class="seg-btn is-active" id="modal-tab-account" data-modal-tab="account" role="tab" aria-selected="true" type="button">B站账号</button>
+          <button class="seg-btn" id="modal-tab-network" data-modal-tab="network" role="tab" aria-selected="false" type="button">代理</button>
+        </div>
+        <h2 id="modal-title" class="sr-only">账号与设置</h2>
+        <button id="modal-close-btn" class="icon-btn icon-btn-sm" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <path d="M18 6L6 18M6 6l12 12"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Tab: B站账号 -->
+      <div id="modal-pane-account" class="modal-body">
+        <!-- 已登录态 -->
+        <div id="bili-logged-in" class="account-profile" hidden>
+          <div class="profile-row">
+            <img id="profile-avatar" class="profile-avatar" alt="" referrerpolicy="no-referrer" />
+            <div class="profile-meta">
+              <div class="profile-name-row">
+                <span id="profile-uname" class="profile-name"></span>
+                <span id="profile-vip" class="pill pill-vip" hidden></span>
+              </div>
+              <span id="profile-status" class="profile-sub"></span>
+            </div>
+          </div>
+          <div class="profile-actions">
+            <button id="bili-rescan-btn" class="btn btn-secondary btn-sm" type="button" hidden>刷新登录</button>
+            <button id="bili-logout-btn" class="btn btn-danger-ghost btn-sm" type="button">退出登录</button>
+          </div>
+        </div>
+
+        <!-- 未登录态：扫码登录 -->
+        <div id="bili-logged-out" class="qr-panel">
+          <div id="qr-box" class="qr-box">
+            <div class="qr-placeholder">加载中…</div>
+          </div>
+          <div class="qr-status-row">
+            <span id="qr-status-text" class="qr-status-text">哔哩哔哩 App 扫码</span>
+            <button id="qr-refresh-btn" class="btn btn-ghost btn-sm" type="button">刷新</button>
+          </div>
+
+          <details class="manual-cookie">
+            <summary>手动 SESSDATA</summary>
+            <div class="manual-cookie-row">
+              <input
+                type="password"
+                id="bili-sessdata-input"
+                class="input"
+                placeholder="SESSDATA"
+                autocomplete="off"
+              />
+              <button id="bili-save-btn" class="btn btn-secondary btn-sm" type="button">保存</button>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- Tab: 代理设置 -->
+      <div id="modal-pane-network" class="modal-body" hidden>
+        <div class="field-group">
+          <label class="field-label" for="proxy-input">代理地址</label>
+          <div class="inline-row">
+            <input
+              type="text"
+              id="proxy-input"
+              class="input"
+              placeholder="http://127.0.0.1:7890"
+              autocomplete="off"
+              spellcheck="false"
+            />
+            <button id="proxy-save-btn" class="btn btn-primary btn-sm" type="button">保存</button>
+          </div>
+          <div class="proxy-status-row">
+            <span id="proxy-effective" class="muted-meta"></span>
+            <button id="proxy-clear-btn" class="btn btn-ghost btn-sm" type="button" hidden>恢复自动</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 首次启动免责声明弹窗 -->
+  <div id="disclaimer-modal" class="modal-backdrop" hidden>
+    <div class="modal-card disclaimer-card" role="dialog" aria-modal="true" aria-labelledby="disclaimer-title">
+      <div class="modal-head">
+        <h2 id="disclaimer-title" class="modal-heading">免责声明</h2>
+      </div>
+      <div class="modal-body disclaimer-body">
+        <ul class="disclaimer-list">
+          <li>本工具仅供个人学习、研究与合法授权内容下载使用，请勿用于商业用途或侵犯他人版权。</li>
+          <li>使用过程中请严格遵守哔哩哔哩、YouTube 及相关平台的服务条款与法律法规。</li>
+          <li>登录凭据仅存储于本地设备，不上传至任何第三方服务器；因不当使用产生的一切责任由使用者自行承担。</li>
+        </ul>
+        <div class="disclaimer-actions">
+          <button id="disclaimer-close-session" class="btn btn-secondary" type="button">本次关闭</button>
+          <button id="disclaimer-close-permanent" class="btn btn-primary" type="button">永久关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/qrcode.js"></script>
   <script src="js/api.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/app.js"></script>

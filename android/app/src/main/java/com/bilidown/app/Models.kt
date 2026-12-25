@@ -4,13 +4,12 @@ import kotlinx.serialization.Serializable
 
 /**
  * 视频格式（清晰度）信息。
- * id: B站清晰度 qn（如 "80"=1080P）
- * resolution: 分辨率文本（如 "1080p"）
  */
 @Serializable
 data class VideoFormat(
     val id: String,
     val resolution: String,
+    val height: Int = 0,
     val ext: String = "mp4",
     val filesize: Long = 0,
     val vcodec: String = "unknown",
@@ -19,18 +18,32 @@ data class VideoFormat(
 )
 
 /**
- * 解析结果（剥离内部字段后返回前端）。
+ * B站分P信息。
+ */
+@Serializable
+data class VideoPage(
+    val page: Int,
+    val cid: Long,
+    val part: String,
+    val duration: Int = 0
+)
+
+/**
+ * 解析结果（与桌面端 FastAPI 结构一致）。
  */
 @Serializable
 data class ParseResult(
     val title: String,
+    val part_title: String = "",
     val thumbnail: String = "",
     val duration: Int = 0,
     val uploader: String = "",
     val url: String,
     val platform: String = "bilibili",
     val formats: List<VideoFormat> = emptyList(),
-    val subtitles: List<String> = emptyList()
+    val subtitles: List<String> = emptyList(),
+    val pages: List<VideoPage> = emptyList(),
+    val current_page: Int = 1
 )
 
 /**
@@ -40,6 +53,9 @@ data class ParseResult(
 data class TaskStatus(
     val id: String,
     val url: String,
+    val title: String = "",
+    val platform: String = "",
+    val page: Int? = null,
     val format_id: String? = null,
     val download_subtitles: Boolean = false,
     val audio_only: Boolean = false,
@@ -94,4 +110,41 @@ data class FileInfo(
     val size: Long,
     val path: String,
     val mtime: Long
+)
+
+@Serializable
+data class QrGenerateResult(
+    val url: String,
+    val qrcode_key: String
+)
+
+@Serializable
+data class BiliLoginStatus(
+    val logged_in: Boolean = false,
+    val has_sessdata: Boolean = false,
+    val expired: Boolean = false,
+    val need_refresh: Boolean = false,
+    val uname: String = "",
+    val face: String = "",
+    val mid: Long = 0,
+    val vip_status: Int = 0,
+    val vip_type: Int = 0,
+    val vip_label: String = ""
+)
+
+@Serializable
+data class QrPollResult(
+    val status: String,
+    val message: String,
+    val user: BiliLoginStatus? = null
+)
+
+@Serializable
+data class AppSettings(
+    val proxy: String = "",
+    val effective_proxy: String = "",
+    val disclaimer_dismissed: Boolean = false,
+    val platforms: List<String> = listOf("bilibili"),
+    val can_open_folder: Boolean = false,
+    val ffmpeg: Boolean = true
 )

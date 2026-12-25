@@ -1,36 +1,40 @@
 package com.bilidown.app
 
 import android.content.Context
+import io.ktor.http.ContentDisposition
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.serialization.kotlinx.json.json
 import io.ktor.server.application.Application
 import io.ktor.server.application.call
 import io.ktor.server.application.install
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.request.receive
+import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
+import io.ktor.server.response.respondFile
 import io.ktor.server.response.respondTextWriter
 import io.ktor.server.routing.delete
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
-import io.ktor.serialization.kotlinx.json.json
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import java.io.InputStream
 
 @Serializable
-private data class ParseRequest(val url: String = "")
+private data class ParseRequest(val url: String = "", val page: Int? = null)
 
 @Serializable
 private data class DownloadRequest(
     val url: String = "",
     val format_id: String? = null,
     val download_subtitles: Boolean = false,
-    val audio_only: Boolean = false
+    val audio_only: Boolean = false,
+    val page: Int? = null
 )
 
 @Serializable
@@ -38,7 +42,8 @@ private data class BatchRequest(
     val urls: List<String> = emptyList(),
     val format_id: String? = null,
     val download_subtitles: Boolean = false,
-    val audio_only: Boolean = false
+    val audio_only: Boolean = false,
+    val pages: List<Int>? = null
 )
 
 @Serializable
@@ -47,18 +52,25 @@ private data class BatchDeleteRequest(val ids: List<String> = emptyList())
 @Serializable
 private data class BiliConfigRequest(val sessdata: String = "")
 
+@Serializable
+private data class SettingsRequest(
+    val proxy: String? = null,
+    val disclaimer_dismissed: Boolean? = null
+)
+
 private val sseJson = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
+private fun isSafeAssetName(name: String): Boolean {
+    return name.isNotBlank() && "/" !in name && "\\" !in name && ".." !in name
+}
+
 /**
- * 配置所有 HTTP 路由：静态资源 + /api/ 接口。
- *
- * 路由结构与现有 Python FastAPI 版完全一致，前端 api.js 零改动。
- *
- * 注：下载由 taskManager 调度，无需直接持有 downloader 引用。
+ * 配置所有 HTTP 路由：与桌面端 FastAPI 路由 100% 对齐，前后端统一。
  */
 fun Application.configureRoutes(
     context: Context,
     biliParser: BiliParser,
+    biliAuth: BiliAuth,
     taskManager: TaskManager,
     historyManager: HistoryManager,
     biliConfig: BiliConfig
@@ -71,65 +83,125 @@ fun Application.configureRoutes(
     }
 
     routing {
-        // ===== 静态资源：从 assets/frontend/ 读取 =====
+        // ===== 静态资源（由 Gradle 自动同步自根 frontend/ 目录） =====
         get("/") {
             call.respondAsset(context, "frontend/index.html", ContentType.Text.Html)
         }
         get("/css/{file}") {
             val file = call.parameters["file"] ?: ""
+            if (!isSafeAssetName(file)) {
+                call.respond(HttpStatusCode.BadRequest)
+                return@get
+            }
             call.respondAsset(context, "frontend/css/$file", ContentType.Text.CSS)
         }
         get("/js/{file}") {
             val file = call.parameters["file"] ?: ""
+            if (!isSafeAssetName(file)) {
+                call.respond(HttpStatusCode.BadRequest)
+                return@get
+            }
             call.respondAsset(context, "frontend/js/$file", ContentType.Text.JavaScript)
         }
 
         // ===== API 路由 =====
         route("/api") {
 
-            // 解析视频元数据
+            get("/health") {
+                call.respond(
+                    mapOf(
+                        "ok" to true,
+                        "ffmpeg" to true,
+                        "platforms" to listOf("bilibili"),
+                        "can_open_folder" to false
+                    )
+                )
+            }
+
+            get("/settings") {
+                call.respond(
+                    AppSettings(
+                        disclaimer_dismissed = biliConfig.isDisclaimerDismissed(),
+                        platforms = listOf("bilibili"),
+                        can_open_folder = false,
+                        ffmpeg = true
+                    )
+                )
+            }
+
+            post("/settings") {
+                val req = call.receive<SettingsRequest>()
+                if (req.disclaimer_dismissed != null) {
+                    biliConfig.setDisclaimerDismissed(req.disclaimer_dismissed)
+                }
+                call.respond(
+                    mapOf(
+                        "ok" to true,
+                        "disclaimer_dismissed" to biliConfig.isDisclaimerDismissed()
+                    )
+                )
+            }
+
+            // 解析视频元数据（支持短链、裸 BV、多P）
             post("/parse") {
                 val req = call.receive<ParseRequest>()
                 try {
                     if (!biliParser.isBilibili(req.url)) {
-                        call.respond(HttpStatusCode.BadRequest, mapOf(
-                            "detail" to "不支持的视频链接，仅支持 B站链接"
-                        ))
+                        call.respond(
+                            HttpStatusCode.BadRequest,
+                            mapOf("detail" to "暂不支持该链接，Android 端仅支持哔哩哔哩")
+                        )
                         return@post
                     }
-                    val info = biliParser.parse(req.url)
+                    val info = biliParser.parse(req.url, page = req.page)
                     call.respond(biliParser.toParseResult(info))
                 } catch (e: Exception) {
-                    call.respond(HttpStatusCode.BadRequest, mapOf(
-                        "detail" to (e.message ?: "解析失败")
-                    ))
+                    call.respond(
+                        HttpStatusCode.BadRequest,
+                        mapOf("detail" to (e.message ?: "解析失败"))
+                    )
                 }
             }
 
-            // 创建下载任务
+            // 创建单视频 / 单分P下载任务
             post("/download") {
                 val req = call.receive<DownloadRequest>()
                 val taskId = taskManager.createTask(
                     url = req.url,
                     formatId = req.format_id,
                     downloadSubtitles = req.download_subtitles,
-                    audioOnly = req.audio_only
+                    audioOnly = req.audio_only,
+                    page = req.page
                 )
                 call.respond(mapOf("task_id" to taskId))
             }
 
-            // 批量下载
+            // 重试任务
+            post("/tasks/{task_id}/retry") {
+                val taskId = call.parameters["task_id"] ?: ""
+                val task = taskManager.retryTask(taskId)
+                if (task == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("detail" to "任务不存在"))
+                    return@post
+                }
+                call.respond(mapOf("task_id" to taskId, "status" to task.status))
+            }
+
+            // 批量下载 / 多分P批量下载
             post("/batch") {
                 val req = call.receive<BatchRequest>()
-                if (req.urls.isEmpty()) {
+                val urls = req.urls.map { it.trim() }.filter { it.isNotEmpty() }
+                if (urls.isEmpty()) {
                     call.respond(HttpStatusCode.BadRequest, mapOf("detail" to "URL 列表为空"))
                     return@post
                 }
+                val pages = req.pages?.filter { it >= 1 }?.takeIf { it.isNotEmpty() }
                 val (batchId, count) = taskManager.createBatch(
-                    urls = req.urls,
+                    urls = urls,
                     formatId = req.format_id,
                     downloadSubtitles = req.download_subtitles,
-                    audioOnly = req.audio_only
+                    audioOnly = req.audio_only,
+                    pages = pages
                 )
                 call.respond(mapOf("batch_id" to batchId, "count" to count))
             }
@@ -165,9 +237,7 @@ fun Application.configureRoutes(
                             }
                             flush()
                         }
-                    } catch (e: Exception) {
-                        // 客户端断开连接
-                    }
+                    } catch (_: Exception) {}
                 }
             }
 
@@ -204,7 +274,34 @@ fun Application.configureRoutes(
                 call.respond(mapOf("deleted" to deleted))
             }
 
-            // B站配置
+            // B站扫码登录与状态
+            get("/bili/qrcode/generate") {
+                try {
+                    call.respond(biliAuth.generateQrCode())
+                } catch (e: Exception) {
+                    call.respond(HttpStatusCode.BadGateway, mapOf("detail" to (e.message ?: "生成二维码失败")))
+                }
+            }
+
+            get("/bili/qrcode/poll") {
+                val key = call.parameters["qrcode_key"] ?: ""
+                try {
+                    call.respond(biliAuth.pollQrCode(key))
+                } catch (e: Exception) {
+                    call.respond(HttpStatusCode.BadGateway, mapOf("detail" to (e.message ?: "查询扫码状态失败")))
+                }
+            }
+
+            get("/bili/status") {
+                call.respond(biliAuth.getLoginStatus())
+            }
+
+            post("/bili/logout") {
+                biliAuth.logout()
+                call.respond(mapOf("ok" to true))
+            }
+
+            // 兼容手动 SESSDATA 接口
             get("/bili/config") {
                 call.respond(mapOf("sessdata" to biliConfig.getSessdata()))
             }
@@ -215,18 +312,39 @@ fun Application.configureRoutes(
                 call.respond(mapOf("ok" to true))
             }
 
-            // 文件列表
+            // 本地文件管理
             get("/files") {
                 call.respond(historyManager.getFiles())
+            }
+
+            get("/files/{filename}/download") {
+                val filename = call.parameters["filename"] ?: ""
+                val file = historyManager.getFileByName(filename)
+                if (file == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("detail" to "文件不存在"))
+                    return@get
+                }
+                call.response.header(
+                    HttpHeaders.ContentDisposition,
+                    ContentDisposition.Attachment.withParameter(
+                        ContentDisposition.Parameters.FileName, file.name
+                    ).toString()
+                )
+                call.respondFile(file)
+            }
+
+            delete("/files/{filename}") {
+                val filename = call.parameters["filename"] ?: ""
+                if (!historyManager.deleteFileByName(filename)) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("detail" to "文件不存在"))
+                    return@delete
+                }
+                call.respond(HttpStatusCode.NoContent)
             }
         }
     }
 }
 
-/**
- * 从 assets 读取文件并响应。
- * 文件不存在时返回 404。
- */
 private suspend fun io.ktor.server.application.ApplicationCall.respondAsset(
     context: Context,
     path: String,
@@ -234,7 +352,7 @@ private suspend fun io.ktor.server.application.ApplicationCall.respondAsset(
 ) {
     val asset = try {
         context.assets.open(path)
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         respond(HttpStatusCode.NotFound)
         return
     }

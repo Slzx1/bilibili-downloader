@@ -1,14 +1,8 @@
 // =========================================================
-// api.js - API 请求封装 + SSE 进度监听
-// 所有 HTTP 请求统一走 API._request，错误抛出含 message 的 Error
-// 通过 window.API 全局暴露（无构建工具，不用模块系统）
+// api.js - 统一 HTTP 请求封装与 SSE 实时进度订阅
 // =========================================================
 
 const API = {
-  /**
-   * 统一 fetch 封装：处理 JSON 序列化、错误抛出、204 空响应。
-   * 非 2xx 响应抛出 Error，message 优先取后端 detail/message。
-   */
   async _request(path, { method = "GET", body } = {}) {
     const opts = { method, headers: {} };
     if (body !== undefined) {
@@ -19,64 +13,70 @@ const API = {
     try {
       res = await fetch(path, opts);
     } catch (e) {
-      throw new Error("网络请求失败：" + (e.message || "请检查后端服务"));
+      throw new Error("连接服务失败");
     }
     if (!res.ok) {
       let msg = "请求失败 (" + res.status + ")";
       try {
         const data = await res.json();
         msg = data.detail || data.message || msg;
-      } catch (_) {
-        /* 响应非 JSON，沿用默认 msg */
-      }
+      } catch (_) {}
       throw new Error(msg);
     }
     if (res.status === 204) return null;
     return res.json();
   },
 
-  /** POST /api/parse：解析视频元数据 */
-  parse(url) {
-    return this._request("/api/parse", { method: "POST", body: { url } });
+  /* ---------- 解析与下载 ---------- */
+  parse(url, page = null) {
+    const body = { url };
+    if (page != null) body.page = page;
+    return this._request("/api/parse", { method: "POST", body });
   },
 
-  /** POST /api/download：创建单个下载任务，返回 {task_id} */
-  download(url, format_id, download_subtitles, audio_only) {
-    return this._request("/api/download", {
+  download(url, format_id, download_subtitles, audio_only, page = null) {
+    const body = {
+      url,
+      format_id: format_id || null,
+      download_subtitles: !!download_subtitles,
+      audio_only: !!audio_only,
+    };
+    if (page != null) body.page = page;
+    return this._request("/api/download", { method: "POST", body });
+  },
+
+  batch(urls, format_id, download_subtitles, audio_only, pages = null) {
+    const body = {
+      urls,
+      format_id: format_id || null,
+      download_subtitles: !!download_subtitles,
+      audio_only: !!audio_only,
+    };
+    if (pages && pages.length) body.pages = pages;
+    return this._request("/api/batch", { method: "POST", body });
+  },
+
+  retryTask(task_id) {
+    return this._request("/api/tasks/" + encodeURIComponent(task_id) + "/retry", {
       method: "POST",
-      body: { url, format_id, download_subtitles, audio_only: !!audio_only },
     });
   },
 
-  /** POST /api/batch：批量下载多个 URL */
-  batch(urls, format_id, download_subtitles, audio_only) {
-    return this._request("/api/batch", {
-      method: "POST",
-      body: { urls, format_id, download_subtitles, audio_only: !!audio_only },
-    });
-  },
-
-  /** GET /api/batch/{batch_id}：查询批次状态汇总 */
   getBatchStatus(batch_id) {
     return this._request("/api/batch/" + encodeURIComponent(batch_id));
   },
 
-  /** GET /api/history?limit=&offset=：分页查询历史 */
+  /* ---------- 历史与文件 ---------- */
   getHistory(limit = 50, offset = 0) {
-    return this._request(
-      "/api/history?limit=" + limit + "&offset=" + offset
-    );
+    return this._request("/api/history?limit=" + limit + "&offset=" + offset);
   },
 
-  /** DELETE /api/history/{record_id}：删除一条历史记录 */
   deleteHistory(record_id) {
-    return this._request(
-      "/api/history/" + encodeURIComponent(record_id),
-      { method: "DELETE" }
-    );
+    return this._request("/api/history/" + encodeURIComponent(record_id), {
+      method: "DELETE",
+    });
   },
 
-  /** POST /api/history/batch-delete：批量删除历史记录，返回 {deleted} */
   batchDeleteHistory(ids) {
     return this._request("/api/history/batch-delete", {
       method: "POST",
@@ -84,12 +84,43 @@ const API = {
     });
   },
 
-  /** GET /api/bili/config：读取 B站登录配置 */
-  getBiliConfig() {
-    return this._request("/api/bili/config");
+  getFiles() {
+    return this._request("/api/files");
   },
 
-  /** POST /api/bili/config：保存 B站登录配置（SESSDATA），空串清除 */
+  deleteFile(filename) {
+    return this._request("/api/files/" + encodeURIComponent(filename), {
+      method: "DELETE",
+    });
+  },
+
+  getFileDownloadUrl(filename) {
+    return "/api/files/" + encodeURIComponent(filename) + "/download";
+  },
+
+  openDownloadDir() {
+    return this._request("/api/files/open-dir", { method: "POST" });
+  },
+
+  /* ---------- B站认证与设置 ---------- */
+  getBiliStatus() {
+    return this._request("/api/bili/status");
+  },
+
+  generateBiliQr() {
+    return this._request("/api/bili/qrcode/generate");
+  },
+
+  pollBiliQr(qrcode_key) {
+    return this._request(
+      "/api/bili/qrcode/poll?qrcode_key=" + encodeURIComponent(qrcode_key)
+    );
+  },
+
+  logoutBili() {
+    return this._request("/api/bili/logout", { method: "POST" });
+  },
+
   saveBiliConfig(sessdata) {
     return this._request("/api/bili/config", {
       method: "POST",
@@ -97,37 +128,26 @@ const API = {
     });
   },
 
-  /** GET /api/files：列出本地下载文件 */
-  getFiles() {
-    return this._request("/api/files");
+  getSettings() {
+    return this._request("/api/settings");
   },
 
-  /**
-   * SSE 进度监听：用 fetch + ReadableStream 替代 EventSource。
-   *
-   * 为什么不用 EventSource：EventSource 的 onerror 在服务端正常关闭、
-   * 网络中断、客户端主动 close 三种情况下都会触发，无法可靠区分，
-   * 导致下载完成时误报"连接中断"。
-   *
-   * fetch + ReadableStream 方案能从语义层面区分：
-   * - 服务端正常关闭 → reader.read() 返回 {done: true}，正常结束不报错
-   * - 网络中断 → reader.read() 抛异常，走 catch 报错
-   * - 客户端主动 close → AbortController.abort()，标记 aborted 后静默
-   *
-   * 回调约定与 EventSource 版本一致：
-   * - onMessage(data)：每条进度消息
-   * - onError(err)：仅真正的网络异常
-   * - onClose()：连接结束（仅触发一次）
-   * 返回 { close() } 对象，调用方可主动取消订阅。
-   */
+  saveSettings(payload) {
+    const body = typeof payload === "string" ? { proxy: payload } : payload;
+    return this._request("/api/settings", {
+      method: "POST",
+      body,
+    });
+  },
+
+  /* ---------- SSE 实时进度订阅（fetch + ReadableStream） ---------- */
   subscribeProgress(task_id, onMessage, onError, onClose) {
     const url = "/api/tasks/" + encodeURIComponent(task_id) + "/progress";
     let aborted = false;
     const controller = new AbortController();
 
-    // 解析并派发单个 SSE 事件；返回 true 表示收到终态消息（调用方应结束）
     function processEvent(raw) {
-      if (raw.startsWith(":")) return false; // 心跳注释
+      if (raw.startsWith(":")) return false;
       if (!raw.startsWith("data: ")) return false;
       let data;
       try {
@@ -137,24 +157,19 @@ const API = {
       }
       try {
         if (onMessage) onMessage(data);
-      } catch (_) {
-        /* onMessage 异常不中断流读取 */
-      }
+      } catch (_) {}
       return data.type === "completed" || data.type === "error";
     }
 
-    // 把 buffer 按事件分隔，返回 [事件列表, 残留buffer]
     function splitEvents(buffer) {
       const events = buffer.split(/\r?\n\r?\n/);
-      return [events, events.pop()]; // pop 返回最后不完整的一段
+      return [events, events.pop()];
     }
 
     async function run() {
       try {
         const res = await fetch(url, { signal: controller.signal });
-        if (!res.ok) {
-          throw new Error("进度连接失败 (" + res.status + ")");
-        }
+        if (!res.ok) throw new Error("进度连接失败 (" + res.status + ")");
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
@@ -162,21 +177,15 @@ const API = {
         while (true) {
           const { done, value } = await reader.read();
           if (done) {
-            // 流结束：处理 buffer 中可能残留的最后一个事件
-            //（服务端发送 completed 后立即关闭流，completed 可能还在 buffer 里）
-            if (buffer.trim()) {
-              if (processEvent(buffer)) {
-                if (onClose) onClose();
-                return;
-              }
+            if (buffer.trim() && processEvent(buffer)) {
+              if (onClose) onClose();
+              return;
             }
             break;
           }
-
           buffer += decoder.decode(value, { stream: true });
           const [events, rest] = splitEvents(buffer);
           buffer = rest;
-
           for (const raw of events) {
             if (processEvent(raw)) {
               if (onClose) onClose();
@@ -184,10 +193,8 @@ const API = {
             }
           }
         }
-        // 服务端关闭连接但未收到终态消息：视为正常结束，不报错
         if (!aborted && onClose) onClose();
       } catch (err) {
-        // 主动 abort 不报错；其他异常才是真正的连接中断
         if (aborted) return;
         if (onError) onError(err);
         if (onClose) onClose();
@@ -195,7 +202,6 @@ const API = {
     }
 
     run();
-
     return {
       close() {
         aborted = true;

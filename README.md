@@ -2,17 +2,20 @@
 
 [English](README.en.md) | 简体中文
 
-一个简洁的多平台视频下载工具（支持哔哩哔哩 / YouTube），提供 Windows 桌面端和 Android 移动端。
+一个简洁的多平台视频下载工具（桌面端支持哔哩哔哩 / YouTube，Android 端支持哔哩哔哩），采用统一极简前端，支持浅色/深色主题。
+
+> **免责声明**：本项目仅供个人学习、研究与合法授权内容下载使用，严禁用于任何商业用途、盗版传播或侵犯第三方版权及其他合法权益的行为。使用本工具时，请严格遵守哔哩哔哩、YouTube 及相关平台的服务条款与所在地法律法规。账号登录凭据仅保存在用户本地设备中，绝不上传至任何第三方服务器。因不当使用本项目产生的一切法律后果由使用者自行承担，项目作者不承担任何责任。
 
 ## 功能特性
 
-- **视频下载**：支持 DASH 流下载，视频+音频自动合并为 MP4
-- **音频提取**：一键下载音频并转码为 MP3
-- **多清晰度**：360P / 480P / 720P / 1080P / 1080P+ / 4K
-- **高清解锁**：配置 SESSDATA cookie 解锁登录态清晰度（720P+）
-- **批量下载**：多链接批量任务，实时进度推送
-- **实时进度**：SSE（Server-Sent Events）推送下载进度
-- **轻量设计**：Windows 端 48MB，Android 端 29MB
+- **视频与音频下载**：支持 DASH 流下载，视频 + 音频自动合并为 MP4，支持一键提取并转码 MP3
+- **B站多分P支持**：自动解析多P视频列表，支持单选、多选、全选与批量分P下载
+- **B站扫码登录**：内置官方 Web 端二维码扫码登录（支持 2026 `crossDomain` 换票流程）、登录态过期/刷新提醒，并保留手动 `SESSDATA` 入口
+- **智能链接识别**：支持直接粘贴分享文案、`b23.tv` 短链、裸 BV 号及 `?p=N` 链接
+- **多清晰度选择**：360P / 480P / 720P / 1080P / 1080P+ / 4K（按所登录账号权限自动解锁）
+- **批量队列与重试**：支持多链接并发下载、实时速率与剩余时间推送、失败原因展示与一键重试
+- **本地文件管理**：支持界面直接保存/删除本地文件、防同名覆盖，桌面端可一键打开下载目录
+- **统一前端架构**：桌面端与 Android 端共用根目录 `frontend/` 单一数据源，构建 Android 时自动同步
 
 ## 下载安装
 
@@ -21,7 +24,7 @@
 从 [Releases](../../releases) 下载 `VideoFetcher.exe`，双击运行即可。
 
 - 无需安装 Python 环境，单文件可执行
-- 首次运行可能被 SmartScreen 拦截，点击"仍要运行"
+- 首次运行可能被 SmartScreen 拦截，点击「仍要运行」
 - 下载文件保存在 exe 同级的 `downloads/` 目录
 
 ### Android
@@ -33,49 +36,45 @@
 | `VideoFetcher-arm64-v8a.apk` | 64 位机型（推荐，绝大多数现代手机） |
 | `VideoFetcher-armeabi-v7a.apk` | 32 位机型（老旧设备兼容） |
 
-> Android 端仅支持 B站下载；YouTube 下载仅在 Windows 端提供。
+> Android 端专注哔哩哔哩下载；YouTube 下载在桌面端提供。
 
-安装时需开启"允许未知来源应用"。下载文件保存在：
+安装时需开启「允许未知来源应用」。下载文件保存在：
 
 ```
 /storage/emulated/0/Download/VideoFetcher/
 ```
 
-若用户拒绝存储权限，回退到 APP 私有目录 `Android/data/com.bilidown.app/files/Movies/BiliDownloads/`。
+若系统未授予公共目录写入权限，会自动回退到应用私有目录 `Android/data/com.bilidown.app/files/Movies/BiliDownloads/`。
 
-## 配置高清下载（可选）
+## 登录 B站账号（解锁高清与权益画质）
 
-B站 720P 及以上清晰度需要登录态。配置步骤：
+点击右上角「登录」，使用哔哩哔哩手机 App 扫描二维码即可登录（也支持折叠展开手动粘贴 `SESSDATA`）：
 
-1. 浏览器登录 [bilibili.com](https://www.bilibili.com)
-2. 按 F12 打开开发者工具 → Application → Cookies → `www.bilibili.com`
-3. 找到 `SESSDATA` 字段，复制其值
-4. 在应用的「B站登录设置」中粘贴并保存
-
-| 账号类型 | 可用清晰度 |
-|---------|-----------|
-| 未配置 | 360P / 480P |
+| 账号状态 | 可用权限 |
+|---------|---------|
+| 未登录 | 360P / 480P |
 | 普通账号 | 720P / 1080P |
-| 大会员 | 1080P+ / 4K |
+| 大会员 / 已充电 | 1080P+ / 1080P 60帧 / 4K 及当前账号已获授权的充电专属 UGC 视频 |
+
+> 凭据仅保存在本地（桌面端 `bili_config.json`，Android 端 `SharedPreferences`），有效期通常约 180 天，临近过期时界面会自动提示重新扫码。
 
 ## 从源码构建
 
 ### 环境要求
 
 - **后端**：Python 3.10+
-- **前端**：无需构建，纯静态 HTML/CSS/JS
-- **Windows 打包**：PyInstaller + 完整版 ffmpeg（含 libmp3lame）
-- **Android 打包**：JDK 17+、Android SDK Build-Tools 36.1.0、Gradle 8.5
+- **前端**：无需构建，纯静态 HTML / CSS / JS
+- **Windows 打包**：PyInstaller + 完整版 ffmpeg（含 `libmp3lame`）
+- **Android 打包**：JDK 17+、Android SDK、Gradle 8.5
 
-### 后端开发运行
+### 桌面端开发运行
 
 ```bash
 # 安装依赖
 pip install -r backend/requirements.txt
 
-# 准备 ffmpeg（含 libmp3lame 编码器）
-# 下载地址：https://www.gyan.dev/ffmpeg/builds/  release-essentials 或 release-full
-# 放到 ffmpeg/ffmpeg.exe，或设置环境变量 FFMPEG_PATH
+# 准备完整版 ffmpeg（含 libmp3lame 编码器）
+# 放到 ffmpeg/ffmpeg.exe，加入 PATH，或设置环境变量 FFMPEG_PATH
 
 # 启动服务
 python run.py
@@ -86,7 +85,6 @@ python run.py
 
 ```bash
 # 确保 ffmpeg/ffmpeg.exe 已就位
-# 执行打包脚本
 build_exe.bat
 # 产物：dist/VideoFetcher.exe
 ```
@@ -95,89 +93,39 @@ build_exe.bat
 
 ```bash
 cd android
-# 配置 local.properties 指向你的 Android SDK 路径
-echo "sdk.dir=C\:\\Users\\<你>\\AppData\\Local\\Android\\Sdk" > local.properties
-
-# Windows
-gradlew.bat assembleRelease
+# 可选：若未设置 ANDROID_HOME，配置 local.properties 指向 Android SDK
+./gradlew assembleRelease   # Linux / macOS
+gradlew.bat assembleRelease # Windows
 # 产物：app/build/outputs/apk/release/app-{abi}-release.apk
 ```
 
 构建说明：
-- 使用 debug 签名（如需 release 签名请自行配置 keystore）
-- 按 ABI 拆分，生成 arm64-v8a 和 armeabi-v7a 两个包
-- 启用 R8 代码混淆压缩
-- ffmpeg-kit 使用 `full-gpl` 变体（min-gpl/https-gpl 的 maven 包缺失 libmp3lame）
-
-## 技术栈
-
-### Windows 端
-
-| 层 | 技术 |
-|----|------|
-| 后端 | Python + FastAPI + Uvicorn |
-| 前端 | HTML + CSS + 原生 JavaScript |
-| 下载 | httpx 流式下载 + 断点续传 |
-| 转码 | ffmpeg（subprocess 调用） |
-| 打包 | PyInstaller 单文件 |
-
-### Android 端
-
-| 层 | 技术 |
-|----|------|
-| 容器 | WebView 加载本地前端 |
-| 服务 | Ktor 本地 HTTP 服务（127.0.0.1 动态端口） |
-| 下载 | OkHttp 流式下载 + Range 断点续传 |
-| 转码 | ffmpeg-kit full-gpl（含 libmp3lame） |
-| 并发 | Kotlin Coroutines + Semaphore(4) |
-| 推送 | SSE（Kotlin Channels + Flow） |
-| 持久化 | SharedPreferences |
+- Gradle `preBuild` 会自动执行 `syncFrontend`，将根目录 `frontend/` 同步至 `android/app/src/main/assets/frontend/`
+- 按 ABI 拆分生成 `arm64-v8a` 与 `armeabi-v7a` 包，开启 R8 压缩混淆
+- `ffmpeg-kit` 必须使用 `full-gpl` 变体以包含 `libmp3lame`
 
 ## 项目结构
 
 ```
 .
-├── backend/                # Python FastAPI 后端
-│   ├── config.py           # 配置（路径、ffmpeg 查找）
-│   ├── main.py             # 应用入口
-│   ├── api/                # API 层
-│   │   ├── routes.py       # API 路由
-│   │   └── schemas.py      # 数据模型
-│   └── services/           # 业务服务
-│       ├── bilibili_provider.py  # B站解析+下载
-│       ├── youtube_provider.py   # YouTube 解析+下载（yt-dlp）
-│       ├── _filename_utils.py    # 文件名安全化公共工具
-│       ├── downloader.py         # 下载分发（按平台调用 provider）
-│       ├── parser.py             # 解析分发（按平台调用 provider）
-│       ├── merger.py             # ffmpeg 合并/转码
-│       ├── bili_config.py        # SESSDATA 持久化
-│       ├── history.py            # 下载历史
-│       └── task_manager.py       # 任务调度+SSE
-├── frontend/               # 前端静态资源
+├── backend/                # Python FastAPI 后端（桌面端）
+│   ├── config.py           # 路径与 ffmpeg 查找配置
+│   ├── main.py             # 应用入口与 lifespan
+│   ├── api/                # REST & SSE API 路由与模型
+│   └── services/           # 解析、下载、B站扫码认证、合并、历史与任务队列
+├── frontend/               # 桌面端与 Android 端共用的唯一前端源码
 │   ├── index.html
 │   ├── css/style.css
 │   └── js/
+│       ├── qrcode.js       # 离线零依赖 QR SVG 生成器
 │       ├── api.js          # API 封装 + SSE 订阅
-│       ├── ui.js           # UI 渲染
-│       └── app.js          # 主逻辑
-├── android/                # Android 原生 APP（仅 B站）
-│   └── app/src/main/
-│       ├── java/com/bilidown/app/   # Kotlin 源码
-│       ├── assets/frontend/         # 前端资源（与 frontend/ 同步）
-│       └── res/                     # 图标资源
-├── ffmpeg/                 # ffmpeg 二进制（需自备，不入库）
+│       ├── ui.js           # 极简 UI 渲染
+│       └── app.js          # 主逻辑与状态编排
+├── android/                # Android 原生容器（WebView + Ktor + OkHttp + ffmpeg-kit）
 ├── build_exe.spec          # PyInstaller 打包配置
 ├── build_exe.bat           # Windows 打包脚本
-├── install.bat             # 依赖安装脚本
-├── run.bat                 # 开发启动脚本
-└── run.py                  # Python 入口
+└── run.py                  # Python 启动入口
 ```
-
-## 开发说明
-
-- **前端同步**：修改 `frontend/` 后需手动同步到 `android/app/src/main/assets/frontend/`（Android 端打包需要）
-- **ffmpeg 要求**：必须使用含 `libmp3lame` 编码器的完整版，否则音频转码 MP3 会失败。推荐 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) 的 release-essentials
-- **ffmpeg-kit 变体**：Android 端必须用 `full-gpl`，不能用 `min-gpl` 或 `https-gpl`（maven 包缺失 libmp3lame）
 
 ## 许可证
 
@@ -185,4 +133,7 @@ gradlew.bat assembleRelease
 
 ## 免责声明
 
-本项目仅供个人学习与合法内容下载使用，请遵守哔哩哔哩相关服务条款。使用者自行承担因不当使用产生的法律责任。
+1. **合法用途**：本项目及编译产物（包括 Windows 可执行程序与 Android APK）仅限用于个人学习、技术研究及下载您拥有合法访问与下载权限的内容。
+2. **遵守条款**：使用本工具前，请确保您的行为符合哔哩哔哩、YouTube 等内容平台的服务条款以及您所在国家/地区的著作权与网络法律法规，严禁将下载内容用于商业用途、二次分发或任何侵权行为。
+3. **本地隐私**：B站登录 Cookie（如 `SESSDATA`）与代理设置仅保存在用户本机，项目不收集、不上传任何用户隐私或账号信息。
+4. **责任自负**：项目作者不对因使用或滥用本工具所导致的账号风控、封禁、版权纠纷或任何直接/间接损失承担责任；使用本软件即视为您已阅读并同意本免责声明。

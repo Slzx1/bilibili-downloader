@@ -1,32 +1,34 @@
-"""API 请求模型：定义前端调用接口所需的 Pydantic 入参结构。
+"""API 请求模型：定义前端调用接口所需的 Pydantic 入参结构。"""
+from __future__ import annotations
 
-响应不单独建模，直接返回 dict，由 FastAPI 自动序列化。
-"""
 from pydantic import BaseModel
 
 
 class ParseRequest(BaseModel):
-    """视频解析请求。"""
+    """视频解析请求，支持指定 B站分P号。"""
 
     url: str
+    page: int | None = None
 
 
 class DownloadRequest(BaseModel):
-    """单个视频下载请求。"""
+    """单个视频下载请求，支持指定 B站分P号。"""
 
     url: str
     format_id: str | None = None
     download_subtitles: bool = False
     audio_only: bool = False
+    page: int | None = None
 
 
 class BatchRequest(BaseModel):
-    """批量下载请求：urls 为多个视频 URL。"""
+    """批量下载请求：支持多 URL 列表，或单视频的多个分P（pages）。"""
 
     urls: list[str] = []
     format_id: str | None = None
     download_subtitles: bool = False
     audio_only: bool = False
+    pages: list[int] | None = None
 
 
 class BatchDeleteRequest(BaseModel):
@@ -36,6 +38,13 @@ class BatchDeleteRequest(BaseModel):
 
 
 class BiliConfigRequest(BaseModel):
-    """B站登录配置请求（SESSDATA cookie）。"""
+    """B站手动 SESSDATA 配置请求。"""
 
     sessdata: str
+
+
+class SettingsRequest(BaseModel):
+    """应用设置更新请求（动态代理、免责声明永久关闭等）。"""
+
+    proxy: str | None = None
+    disclaimer_dismissed: bool | None = None

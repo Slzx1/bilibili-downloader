@@ -2,17 +2,20 @@
 
 English | [简体中文](README.md)
 
-A lightweight multi-platform video downloader (supports Bilibili / YouTube), available for both Windows desktop and Android.
+A clean, lightweight multi-platform video downloader (Desktop supports Bilibili & YouTube; Android supports Bilibili) powered by a unified minimalist web UI with light and dark themes.
+
+> **Disclaimer**: This project is strictly intended for personal study, technical research, and downloading lawfully authorized content. Commercial use, piracy, unauthorized redistribution, or any infringement of third-party copyrights or platform terms of service is strictly prohibited. Account credentials are stored locally on the user's device only and are never uploaded to any third-party server. Users assume full legal responsibility for any misuse.
 
 ## Features
 
-- **Video Download**: DASH stream download with automatic video+audio merging to MP4
-- **Audio Extraction**: One-click audio download and transcoding to MP3
-- **Multiple Resolutions**: 360P / 480P / 720P / 1080P / 1080P+ / 4K
-- **HD Unlock**: Configure SESSDATA cookie to unlock logged-in resolutions (720P+)
-- **Batch Download**: Multi-link batch tasks with real-time progress push
-- **Real-time Progress**: Download progress pushed via SSE (Server-Sent Events)
-- **Lightweight**: Windows build 48MB, Android build 29MB
+- **Video & Audio Download**: DASH stream download with automatic MP4 muxing and one-click MP3 extraction
+- **Bilibili Multi-Part (分P) Support**: Automatically lists all video parts with single, multi-select, and select-all batch download
+- **Bilibili QR Code Login**: Official Web QR code login (compatible with the 2026 `crossDomain` ticket exchange flow), expiration/refresh detection, plus optional manual `SESSDATA` fallback
+- **Smart Link Extraction**: Supports pasted share text, `b23.tv` short links, bare BV IDs, and `?p=N` links
+- **Multi-Resolution**: 360P / 480P / 720P / 1080P / 1080P+ / 4K (unlocked according to your logged-in account permissions)
+- **Batch Queue & Retry**: Concurrent downloads, real-time speed/ETA via SSE, error display, and one-click task retry
+- **Local File Management**: Direct browser save/delete, automatic non-overwriting filenames, and desktop open-folder shortcut
+- **Unified Frontend**: Single `frontend/` source shared by Desktop and Android (automatically synced by Gradle on build)
 
 ## Download & Install
 
@@ -20,164 +23,71 @@ A lightweight multi-platform video downloader (supports Bilibili / YouTube), ava
 
 Download `VideoFetcher.exe` from [Releases](../../releases) and double-click to run.
 
-- No Python environment needed, single-file executable
-- On first launch SmartScreen may block it, click "Run anyway"
-- Downloaded files are saved in `downloads/` next to the exe
+- No Python installation required (single-file executable)
+- Click "Run anyway" if prompted by Windows SmartScreen on first launch
+- Files are saved in `downloads/` next to the executable
 
 ### Android
 
-Download the APK for your device architecture from [Releases](../../releases):
+Download the APK matching your device architecture from [Releases](../../releases):
 
 | File | Target Devices |
 |------|---------|
-| `VideoFetcher-arm64-v8a.apk` | 64-bit (recommended, most modern phones) |
-| `VideoFetcher-armeabi-v7a.apk` | 32-bit (legacy device compatibility) |
+| `VideoFetcher-arm64-v8a.apk` | 64-bit devices (recommended for most modern phones) |
+| `VideoFetcher-armeabi-v7a.apk` | 32-bit devices (legacy compatibility) |
 
-> Android supports Bilibili only; YouTube download is available on Windows only.
+> Android focuses on Bilibili downloads; YouTube downloads are available on Desktop.
 
-Enable "Install unknown apps" in settings. Downloaded files are saved at:
+Enable "Install unknown apps" if prompted. Downloads are saved to:
 
 ```
 /storage/emulated/0/Download/VideoFetcher/
 ```
 
-If storage permission is denied, falls back to app private directory `Android/data/com.bilidown.app/files/Movies/BiliDownloads/`.
+If public storage permission is unavailable, downloads fall back to `Android/data/com.bilidown.app/files/Movies/BiliDownloads/`.
 
-## HD Download Configuration (Optional)
+## Bilibili Account Login (Optional)
 
-Bilibili 720P and above require login state. Configuration steps:
+Click **Login** in the top-right corner and scan the QR code using the official Bilibili mobile app (manual `SESSDATA` input is also available under the collapsed fallback):
 
-1. Log in to [bilibili.com](https://www.bilibili.com) in your browser
-2. Press F12 to open DevTools → Application → Cookies → `www.bilibili.com`
-3. Find the `SESSDATA` field and copy its value
-4. Paste and save it in the app's "Bilibili Login Settings"
-
-| Account Type | Available Resolutions |
+| Account Status | Available Quality / Access |
 |---------|-----------|
-| Not configured | 360P / 480P |
+| Not logged in | 360P / 480P |
 | Regular account | 720P / 1080P |
-| Premium account | 1080P+ / 4K |
+| VIP / Charged | 1080P+ / 1080P 60fps / 4K and UGC charging-exclusive videos authorized for your account |
+
+> Credentials are stored locally only (`bili_config.json` on Desktop, `SharedPreferences` on Android).
 
 ## Build from Source
 
 ### Requirements
 
 - **Backend**: Python 3.10+
-- **Frontend**: No build step, pure static HTML/CSS/JS
-- **Windows packaging**: PyInstaller + full ffmpeg build (with libmp3lame)
-- **Android packaging**: JDK 17+, Android SDK Build-Tools 36.1.0, Gradle 8.5
+- **Frontend**: Zero build step (vanilla HTML / CSS / JS)
+- **Windows packaging**: PyInstaller + full ffmpeg build (with `libmp3lame`)
+- **Android packaging**: JDK 17+, Android SDK, Gradle 8.5
 
-### Backend Dev Run
+### Desktop Dev Run
 
 ```bash
-# Install dependencies
 pip install -r backend/requirements.txt
-
-# Prepare ffmpeg (with libmp3lame encoder)
-# Download from: https://www.gyan.dev/ffmpeg/builds/  (release-essentials or release-full)
-# Place at ffmpeg/ffmpeg.exe, or set FFMPEG_PATH env variable
-
-# Start service
 python run.py
-# Visit http://127.0.0.1:8000 in browser
+# Open http://127.0.0.1:8000
 ```
 
-### Windows Packaging
-
-```bash
-# Ensure ffmpeg/ffmpeg.exe is in place
-# Run packaging script
-build_exe.bat
-# Output: dist/VideoFetcher.exe
-```
-
-### Android Packaging
+### Android Build
 
 ```bash
 cd android
-# Configure local.properties to point to your Android SDK path
-echo "sdk.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk" > local.properties
-
-# Windows
-gradlew.bat assembleRelease
+./gradlew assembleRelease   # Linux / macOS
+gradlew.bat assembleRelease # Windows
 # Output: app/build/outputs/apk/release/app-{abi}-release.apk
 ```
 
 Build notes:
-- Uses debug signing (configure keystore yourself for release signing)
-- Split by ABI, generates arm64-v8a and armeabi-v7a packages
-- R8 code obfuscation and shrinking enabled
-- ffmpeg-kit uses `full-gpl` variant (min-gpl/https-gpl maven packages lack libmp3lame)
-
-## Tech Stack
-
-### Windows
-
-| Layer | Technology |
-|----|------|
-| Backend | Python + FastAPI + Uvicorn |
-| Frontend | HTML + CSS + vanilla JavaScript |
-| Download | httpx streaming download + resume |
-| Transcoding | ffmpeg (subprocess) |
-| Packaging | PyInstaller single-file |
-
-### Android
-
-| Layer | Technology |
-|----|------|
-| Container | WebView loading local frontend |
-| Server | Ktor local HTTP service (127.0.0.1 dynamic port) |
-| Download | OkHttp streaming download + Range resume |
-| Transcoding | ffmpeg-kit full-gpl (with libmp3lame) |
-| Concurrency | Kotlin Coroutines + Semaphore(4) |
-| Push | SSE (Kotlin Channels + Flow) |
-| Persistence | SharedPreferences |
-
-## Project Structure
-
-```
-.
-├── backend/                # Python FastAPI backend
-│   ├── config.py           # Config (paths, ffmpeg lookup)
-│   ├── main.py             # App entry
-│   ├── api/                # API layer
-│   │   ├── routes.py       # API routes
-│   │   └── schemas.py      # Data models
-│   └── services/           # Business services
-│       ├── bilibili_provider.py  # Bilibili parse+download
-│       ├── youtube_provider.py   # YouTube parse+download (yt-dlp)
-│       ├── _filename_utils.py    # Filename sanitization util
-│       ├── downloader.py         # Download dispatch (by platform)
-│       ├── parser.py             # Parse dispatch (by platform)
-│       ├── merger.py             # ffmpeg merge/transcode
-│       ├── bili_config.py        # SESSDATA persistence
-│       ├── history.py            # Download history
-│       └── task_manager.py       # Task scheduling + SSE
-├── frontend/               # Frontend static assets
-│   ├── index.html
-│   ├── css/style.css
-│   └── js/
-│       ├── api.js          # API wrapper + SSE subscription
-│       ├── ui.js           # UI rendering
-│       └── app.js          # Main logic
-├── android/                # Android native app (Bilibili only)
-│   └── app/src/main/
-│       ├── java/com/bilidown/app/   # Kotlin source
-│       ├── assets/frontend/         # Frontend assets (synced with frontend/)
-│       └── res/                     # Icon resources
-├── ffmpeg/                 # ffmpeg binary (self-provided, not in repo)
-├── build_exe.spec          # PyInstaller spec
-├── build_exe.bat           # Windows packaging script
-├── install.bat             # Dependency install script
-├── run.bat                 # Dev launch script
-└── run.py                  # Python entry
-```
-
-## Development Notes
-
-- **Frontend Sync**: After modifying `frontend/`, manually sync to `android/app/src/main/assets/frontend/` (required for Android packaging)
-- **ffmpeg Requirement**: Must use a full build with `libmp3lame` encoder, otherwise MP3 transcoding will fail. Recommend [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) release-essentials
-- **ffmpeg-kit Variant**: Android must use `full-gpl`, not `min-gpl` or `https-gpl` (maven packages lack libmp3lame)
+- Gradle `preBuild` runs `syncFrontend` automatically to mirror root `frontend/` into `android/app/src/main/assets/frontend/`
+- Split by ABI (`arm64-v8a` & `armeabi-v7a`) with R8 minification enabled
+- Uses `ffmpeg-kit-full-gpl` for `libmp3lame` MP3 transcoding support
 
 ## License
 
@@ -185,4 +95,7 @@ Build notes:
 
 ## Disclaimer
 
-This project is for personal learning and legal content downloading only. Please comply with Bilibili's terms of service. Users bear legal responsibility for any misuse.
+1. **Lawful Use Only**: This software and its compiled binaries (Windows executable and Android APKs) are provided solely for personal study, technical research, and downloading content you have legal permission to access and save.
+2. **Compliance**: You must comply with the Terms of Service of Bilibili, YouTube, and all applicable copyright and local laws. Commercial use, redistribution, or copyright infringement is strictly prohibited.
+3. **Local Privacy**: Login cookies (`SESSDATA`, etc.) and proxy preferences are stored exclusively on your local device. This project does not collect or transmit any personal data or credentials to third-party servers.
+4. **No Liability**: The author assumes no responsibility for account restrictions, bans, copyright disputes, or any direct or indirect damages resulting from the use or misuse of this tool. By using this software, you acknowledge and agree to this disclaimer.

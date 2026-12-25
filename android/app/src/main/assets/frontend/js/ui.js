@@ -1,12 +1,8 @@
 // =========================================================
-// ui.js - DOM 渲染函数（纯函数式，不含业务逻辑）
-// 接收数据操作 DOM，所有格式化工具也集中在此模块。
-// 通过 window.UI 全局暴露。
+// ui.js - 纯渲染与格式化模块（简洁文案、安全转义、原地更新）
 // =========================================================
 
 const UI = {
-  /* ---------- 工具：HTML 转义，防止标题等注入 ---------- */
-  // 文本与属性上下文共用：已转义引号，title="..." 等属性安全
   escapeHtml(str) {
     return String(str == null ? "" : str)
       .replace(/&/g, "&amp;")
@@ -16,24 +12,19 @@ const UI = {
       .replace(/'/g, "&#39;");
   },
 
-  /* ---------- 格式化工具 ---------- */
-  /** 秒转 mm:ss 或 hh:mm:ss */
   formatDuration(seconds) {
     const s = Number(seconds) || 0;
-    if (s < 0) return "00:00";
+    if (s <= 0) return "00:00";
     const h = Math.floor(s / 3600);
     const m = Math.floor((s % 3600) / 60);
     const sec = Math.floor(s % 60);
     const pad = (n) => String(n).padStart(2, "0");
-    return h > 0
-      ? pad(h) + ":" + pad(m) + ":" + pad(sec)
-      : pad(m) + ":" + pad(sec);
+    return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
   },
 
-  /** 字节转可读：B/KB/MB/GB */
   formatFileSize(bytes) {
     const b = Number(bytes) || 0;
-    if (b <= 0) return "0 B";
+    if (b <= 0) return "";
     const units = ["B", "KB", "MB", "GB", "TB"];
     let i = 0;
     let val = b;
@@ -44,18 +35,14 @@ const UI = {
     return val.toFixed(i === 0 ? 0 : 1) + " " + units[i];
   },
 
-  /** 时间格式化：兼容 ISO 字符串与 Unix 时间戳（秒） */
   formatTime(value) {
-    if (!value && value !== 0) return "-";
-    let d;
-    if (typeof value === "number") {
-      d = new Date(value * 1000);
-    } else {
-      d = new Date(value);
-    }
+    if (!value && value !== 0) return "";
+    const d = typeof value === "number" ? new Date(value * 1000) : new Date(value);
     if (isNaN(d.getTime())) return String(value);
+    const now = new Date();
+    const sameYear = d.getFullYear() === now.getFullYear();
     return d.toLocaleString("zh-CN", {
-      year: "numeric",
+      ...(sameYear ? {} : { year: "numeric" }),
       month: "2-digit",
       day: "2-digit",
       hour: "2-digit",
@@ -63,175 +50,166 @@ const UI = {
     });
   },
 
-  /** 状态码转中文文案 */
-  _statusText(status, type) {
-    if (type === "completed") return "下载完成";
-    if (type === "error") return "下载失败";
+  shortCodec(vcodec) {
+    const c = String(vcodec || "").toLowerCase();
+    if (!c || c === "none" || c === "unknown") return "";
+    if (c.includes("avc1") || c.includes("h264")) return "H.264";
+    if (c.includes("hev1") || c.includes("hvc1") || c.includes("hevc")) return "HEVC";
+    if (c.includes("av01")) return "AV1";
+    if (c.includes("vp9") || c.includes("vp09")) return "VP9";
+    return c.split(".")[0].toUpperCase();
+  },
+
+  platformLabel(platform) {
+    if (platform === "bilibili") return "哔哩哔哩";
+    if (platform === "youtube") return "YouTube";
+    return platform || "";
+  },
+
+  statusText(status, type) {
+    if (type === "completed") return "已完成";
+    if (type === "error") return "失败";
     const map = {
       pending: "等待中",
       downloading: "下载中",
-      merging: "合并中",
-      completed: "下载完成",
-      failed: "下载失败",
+      merging: "处理中",
+      completed: "已完成",
+      failed: "失败",
     };
     return map[status] || "处理中";
   },
 
-  /** eta 兼容秒数与字符串 */
-  _formatEta(eta) {
+  formatEta(eta) {
     if (eta == null || eta === "") return "";
     const n = Number(eta);
     if (!isNaN(n) && n > 0) return UI.formatDuration(n);
     return String(eta);
   },
 
-  /* ---------- 渲染：解析结果 ---------- */
-  /**
-   * 渲染解析结果：视频卡片 + 清晰度单选列表 + 可用字幕 + 下载按钮 + 进度容器。
-   * @param {Object} data - /api/parse 返回的结构
-   */
+  /* ---------- 解析结果 ---------- */
   renderParseResult(data) {
     const el = document.getElementById("parse-result");
     if (!el) return;
     el.hidden = false;
 
-    const platform = data.platform || "unknown";
+    const platform = data.platform || "";
+    const platformName = UI.platformLabel(platform);
     const duration = UI.formatDuration(data.duration);
-    const uploader = data.uploader || "未知";
-
-    // 清晰度列表（后端已按分辨率降序，默认选第一个）
-    // 超过 1 条时默认折叠，只显示第一条（最高清晰度），点小箭头展开
     const formats = data.formats || [];
-    const needCollapse = formats.length > 1;
+    const pages = data.pages || [];
+    const currentPage = data.current_page || 1;
+    const subs = data.subtitles || [];
+
     const formatsHtml = formats.length
       ? formats
           .map((f, i) => {
-            const sizeStr = f.filesize
-              ? UI.formatFileSize(f.filesize)
-              : "未知大小";
-            // 从 "1080p" 提取高度判断高清
-            const m = /^(\d+)p$/.exec(f.resolution || "");
-            const isHd = m && parseInt(m[1], 10) >= 720;
-            const badges = [];
-            if (isHd) badges.push('<span class="badge badge-hd">高清</span>');
-            const codecs = [
-              f.vcodec && f.vcodec !== "none" ? f.vcodec : null,
-              f.acodec && f.acodec !== "none" ? f.acodec : null,
-            ]
-              .filter(Boolean)
-              .join(" / ");
+            const res = String(f.resolution || "未知").toUpperCase();
+            const metaParts = [];
+            const fps = Math.round(Number(f.fps) || 0);
+            if (fps >= 50) metaParts.push(fps + "fps");
+            const codec = UI.shortCodec(f.vcodec);
+            if (codec) metaParts.push(codec);
+            const sizeStr = UI.formatFileSize(f.filesize);
+            if (sizeStr) metaParts.push(sizeStr);
+            const selectedCls = i === 0 ? " is-selected" : "";
             const checked = i === 0 ? " checked" : "";
-            // 折叠时除第一条外都隐藏
-            const itemClass = needCollapse && i > 0
-              ? "format-item format-item-collapsed"
-              : "format-item";
             return (
-              '<label class="' + itemClass + '">' +
-              '<input type="radio" name="format-id" value="' +
-              UI.escapeHtml(f.id) +
-              '"' +
-              checked +
-              " />" +
-              '<span class="format-main">' +
-              '<span class="format-resolution">' +
-              UI.escapeHtml(f.resolution || "未知") +
-              "</span>" +
-              '<span class="format-detail">(' +
-              UI.escapeHtml(f.ext || "?") +
-              ", " +
-              sizeStr +
-              ")</span>" +
-              badges.join("") +
-              (codecs
-                ? '<span class="format-codecs">' +
-                  UI.escapeHtml(codecs) +
-                  "</span>"
+              `<label class="format-chip${selectedCls}">` +
+              `<input type="radio" name="format-id" value="${UI.escapeHtml(f.id)}"${checked} />` +
+              `<span class="chip-res">${UI.escapeHtml(res)}</span>` +
+              (metaParts.length
+                ? `<span class="chip-meta">${UI.escapeHtml(metaParts.join(" · "))}</span>`
                 : "") +
-              "</span>" +
-              "</label>"
+              `</label>`
             );
           })
           .join("")
-      : '<div class="empty-state">无可用清晰度</div>';
+      : '<span class="muted-meta">无可用画质</span>';
 
-    // 折叠开关(小箭头),仅在需要折叠时显示
-    const collapseToggleHtml = needCollapse
-      ? '<div class="format-collapse-toggle" id="format-collapse-toggle" role="button" tabindex="0" aria-expanded="false">' +
-        '<span class="collapse-arrow">▼</span>' +
-        '<span class="collapse-label">显示全部 ' + formats.length + ' 个清晰度</span>' +
-        "</div>"
-      : "";
+    // 多分P选择区（仅当 pages.length > 1 时渲染）
+    let pagesHtml = "";
+    if (pages.length > 1) {
+      const chips = pages
+        .map((p) => {
+          const isCur = p.page === currentPage;
+          return (
+            `<label class="page-chip${isCur ? " is-checked" : ""}">` +
+            `<input type="checkbox" class="page-checkbox" value="${p.page}"${isCur ? " checked" : ""} />` +
+            `<span class="page-num">P${p.page}</span>` +
+            `<span class="page-name" title="${UI.escapeHtml(p.part)}">${UI.escapeHtml(p.part)}</span>` +
+            (p.duration ? `<span class="page-dur">${UI.formatDuration(p.duration)}</span>` : "") +
+            `</label>`
+          );
+        })
+        .join("");
+      pagesHtml =
+        `<div class="option-block">` +
+        `<div class="block-head">` +
+        `<span class="block-label" id="pages-count-label">分P · 已选 1 / ${pages.length}</span>` +
+        `<div class="block-actions">` +
+        `<button type="button" class="btn btn-ghost btn-xs" id="pages-select-all">全选</button>` +
+        `<button type="button" class="btn btn-ghost btn-xs" id="pages-select-invert">反选</button>` +
+        `</div>` +
+        `</div>` +
+        `<div class="pages-grid" id="pages-grid">${chips}</div>` +
+        `</div>`;
+    }
 
-    // 可用字幕（信息展示，非勾选）- Android 端隐藏字幕 UI，保留变量但不渲染
-    const subs = data.subtitles || [];
+    // 字幕区（仅当视频存在字幕时渲染）
+    let subsHtml = "";
+    if (subs.length > 0) {
+      const badges = subs
+        .slice(0, 8)
+        .map((s) => {
+          const label = typeof s === "string" ? s : s.name || s.lang || "";
+          const auto = typeof s === "object" && s && s.auto_generated;
+          return `<span class="pill">${UI.escapeHtml(label)}${auto ? " · 自动" : ""}</span>`;
+        })
+        .join("");
+      subsHtml =
+        `<div class="option-block">` +
+        `<div class="block-head">` +
+        `<label class="toggle-check"><input type="checkbox" id="download-subtitles" /><span>字幕</span></label>` +
+        `</div>` +
+        `<div class="sub-row">${badges}</div>` +
+        `</div>`;
+    }
 
     el.innerHTML =
-      '<div class="section-head"><h2 class="section-title">解析结果</h2></div>' +
-      '<div class="video-card">' +
+      `<div class="video-header">` +
       (data.thumbnail
-        ? '<img class="video-thumb" src="' +
-          UI.escapeHtml(data.thumbnail) +
-          '" alt="封面" onerror="this.remove()" />'
+        ? `<div class="thumb-wrap">` +
+          `<img class="video-thumb" src="${UI.escapeHtml(data.thumbnail)}" alt="" referrerpolicy="no-referrer" onerror="this.parentElement.remove()" />` +
+          (data.duration ? `<span class="thumb-duration">${duration}</span>` : "") +
+          `</div>`
         : "") +
-      '<div class="video-info">' +
-      '<h3 class="video-title">' +
-      UI.escapeHtml(data.title || "未知标题") +
-      "</h3>" +
-      '<div class="video-meta">' +
-      "<span>作者：" +
-      UI.escapeHtml(uploader) +
-      "</span>" +
-      "<span>时长：" +
-      duration +
-      "</span>" +
-      "</div>" +
-      "</div>" +
-      "</div>" +
-      '<div class="subsection">' +
-      '<div class="subsection-title">选择清晰度</div>' +
-      '<div class="format-list">' +
-      formatsHtml +
-      "</div>" +
-      collapseToggleHtml +
-      "</div>" +
-      '<div class="download-bar">' +
-      '<button id="download-btn" class="btn btn-primary" type="button">下载视频</button>' +
-      '<button id="download-audio-btn" class="btn btn-secondary" type="button">下载音频</button>' +
-      "</div>" +
-      '<div id="progress-container"></div>';
-
-    // 绑定清晰度折叠开关：点小箭头展开/收起
-    const toggle = document.getElementById("format-collapse-toggle");
-    if (toggle) {
-      const formatList = el.querySelector(".format-list");
-      const toggleCollapse = () => {
-        const expanded = toggle.getAttribute("aria-expanded") === "true";
-        const newList = !expanded;
-        toggle.setAttribute("aria-expanded", String(newList));
-        toggle.querySelector(".collapse-arrow").textContent = newList ? "▲" : "▼";
-        toggle.querySelector(".collapse-label").textContent = newList
-          ? "收起清晰度列表"
-          : "显示全部 " + formats.length + " 个清晰度";
-        // 用父级 class 控制,CSS 自动响应
-        if (formatList) {
-          if (newList) {
-            formatList.classList.add("expanded");
-          } else {
-            formatList.classList.remove("expanded");
-          }
-        }
-      };
-      toggle.addEventListener("click", toggleCollapse);
-      toggle.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          toggleCollapse();
-        }
-      });
-    }
+      `<div class="video-summary">` +
+      `<h2 class="video-title" title="${UI.escapeHtml(data.title || "")}">${UI.escapeHtml(data.title || "未命名视频")}</h2>` +
+      `<div class="video-meta-row">` +
+      (platformName
+        ? `<span class="pill pill-${UI.escapeHtml(platform)}">${UI.escapeHtml(platformName)}</span>`
+        : "") +
+      (data.uploader ? `<span>${UI.escapeHtml(data.uploader)}</span>` : "") +
+      (pages.length > 1 ? `<span>共 ${pages.length}P</span>` : "") +
+      `</div>` +
+      `</div>` +
+      `</div>` +
+      pagesHtml +
+      `<div class="option-block">` +
+      `<div class="block-head"><span class="block-label">画质</span></div>` +
+      `<div class="format-grid" id="format-grid">${formatsHtml}</div>` +
+      `</div>` +
+      subsHtml +
+      `<div class="action-bar">` +
+      `<div class="toolbar-left"></div>` +
+      `<div class="toolbar-right">` +
+      `<button id="download-audio-btn" class="btn btn-secondary" type="button">仅音频 MP3</button>` +
+      `<button id="download-btn" class="btn btn-primary" type="button">下载视频</button>` +
+      `</div>` +
+      `</div>` +
+      `<div id="progress-container"></div>`;
   },
 
-  /** 清空解析结果区 */
   clearParseResult() {
     const el = document.getElementById("parse-result");
     if (el) {
@@ -240,179 +218,171 @@ const UI = {
     }
   },
 
-  /* ---------- 渲染：下载进度 ---------- */
-  /**
-   * 渲染或更新单任务进度条。
-   * @param {string} task_id
-   * @param {Object} progress - {type, status, percent, speed, eta, file_path, error}
-   */
+  /* ---------- 单任务进度（原地更新，平滑动画） ---------- */
   renderProgress(task_id, progress) {
     const container = document.getElementById("progress-container");
     if (!container) return;
-    let card = container.querySelector(".progress-card");
-    if (!card) {
-      card = document.createElement("div");
-      card.className = "progress-card";
-      card.dataset.taskId = task_id;
-      container.appendChild(card);
-    }
-    const percent = Math.max(
-      0,
-      Math.min(100, Math.round(Number(progress.percent) || 0))
-    );
-    const statusText = UI._statusText(progress.status, progress.type);
-    const speed = progress.speed ? UI.escapeHtml(String(progress.speed)) : "";
-    const eta = UI._formatEta(progress.eta);
-    let fillClass = "progress-fill";
-    if (progress.type === "completed") fillClass += " is-completed";
-    else if (progress.type === "error") fillClass += " is-error";
 
-    card.innerHTML =
-      '<div class="progress-head">' +
-      '<span class="progress-status">' +
-      UI.escapeHtml(statusText) +
-      "</span>" +
-      '<span class="progress-percent">' +
-      percent +
-      "%</span>" +
-      "</div>" +
-      '<div class="progress-track"><div class="' +
-      fillClass +
-      '" style="width:' +
-      percent +
-      '%"></div></div>' +
-      '<div class="progress-info">' +
-      (speed ? "<span>速度：" + speed + "</span>" : "") +
-      (eta ? "<span>剩余：" + UI.escapeHtml(eta) + "</span>" : "") +
-      "</div>";
+    let panel = container.querySelector('.progress-panel[data-task-id="' + task_id + '"]');
+    if (!panel) {
+      container.innerHTML = "";
+      panel = document.createElement("div");
+      panel.className = "progress-panel";
+      panel.dataset.taskId = task_id;
+      panel.innerHTML =
+        `<div class="progress-top">` +
+        `<span class="progress-status"></span>` +
+        `<div class="progress-metrics">` +
+        `<span class="progress-speed"></span>` +
+        `<span class="progress-eta"></span>` +
+        `<span class="progress-pct">0%</span>` +
+        `</div>` +
+        `</div>` +
+        `<div class="progress-track"><div class="progress-fill"></div></div>` +
+        `<div class="progress-error-row" hidden></div>`;
+      container.appendChild(panel);
+    }
+
+    const isDone = progress.type === "completed" || progress.status === "completed";
+    const isErr = progress.type === "error" || progress.status === "failed";
+    const pct = isDone
+      ? 100
+      : Math.max(0, Math.min(100, Math.round(Number(progress.percent) || 0)));
+
+    panel.querySelector(".progress-status").textContent = UI.statusText(
+      progress.status,
+      progress.type
+    );
+    panel.querySelector(".progress-pct").textContent = pct + "%";
+
+    const speedEl = panel.querySelector(".progress-speed");
+    speedEl.textContent = progress.speed ? String(progress.speed) : "";
+    speedEl.hidden = !speedEl.textContent;
+
+    const etaEl = panel.querySelector(".progress-eta");
+    const etaStr = UI.formatEta(progress.eta);
+    etaEl.textContent = etaStr ? "剩余 " + etaStr : "";
+    etaEl.hidden = !etaStr;
+
+    const fill = panel.querySelector(".progress-fill");
+    fill.style.width = pct + "%";
+    fill.classList.toggle("is-completed", isDone);
+    fill.classList.toggle("is-error", isErr);
+
+    const errRow = panel.querySelector(".progress-error-row");
+    if (isErr) {
+      errRow.hidden = false;
+      errRow.innerHTML =
+        `<span>${UI.escapeHtml(progress.error || "下载失败")}</span>` +
+        `<button type="button" class="btn btn-secondary btn-xs" data-retry-task="${UI.escapeHtml(task_id)}">重试</button>`;
+    } else {
+      errRow.hidden = true;
+      errRow.innerHTML = "";
+    }
   },
 
-  /* ---------- 渲染：批次队列状态 ---------- */
-  /**
-   * 渲染批次汇总 + 各任务队列。
-   * @param {Object} batch - {batch_id, total, completed, failed, tasks:[]}
-   */
-  renderBatchStatus(batch) {
-    const el = document.getElementById("batch-status");
+  /* ---------- 批量 / 多P 队列状态 ---------- */
+  renderBatchStatus(batch, containerId = "batch-status") {
+    const el = document.getElementById(containerId);
     if (!el) return;
+    el.hidden = false;
+
     const total = batch.total || 0;
     const completed = batch.completed || 0;
     const failed = batch.failed || 0;
     const done = completed + failed;
-    const percent = total > 0 ? Math.round((done / total) * 100) : 0;
+    const overallPct = total > 0 ? Math.round((done / total) * 100) : 0;
 
-    const tasksHtml = (batch.tasks || [])
+    const itemsHtml = (batch.tasks || [])
       .map((t) => {
         const status = t.status || "pending";
-        const statusText = UI._statusText(
-          status,
-          t.progress && t.progress.type
-        );
-        const url = t.url || "";
+        const pct =
+          status === "completed"
+            ? 100
+            : Math.max(0, Math.min(100, Math.round(Number(t.progress && t.progress.percent) || 0)));
+        const speed = t.progress && t.progress.speed ? String(t.progress.speed) : "";
+        const title = t.title || t.url || "";
+        const label = UI.statusText(status);
+        const showPct = status === "downloading" || status === "merging";
         return (
-          '<div class="task-queue-item">' +
-          '<span class="task-queue-url" title="' +
-          UI.escapeHtml(url) +
-          '">' +
-          UI.escapeHtml(url) +
-          "</span>" +
-          '<span class="badge badge-' +
-          UI.escapeHtml(status) +
-          '">' +
-          UI.escapeHtml(statusText) +
-          "</span>" +
-          "</div>"
+          `<div class="queue-item">` +
+          `<div class="queue-item-top">` +
+          `<span class="queue-title" title="${UI.escapeHtml(title)}">${UI.escapeHtml(title)}</span>` +
+          (showPct
+            ? `<span class="queue-meta">${pct}%${speed ? " · " + UI.escapeHtml(speed) : ""}</span>`
+            : "") +
+          `<span class="pill pill-${UI.escapeHtml(status)}">${UI.escapeHtml(label)}</span>` +
+          (status === "failed" && t.id
+            ? `<button type="button" class="btn btn-secondary btn-xs" data-retry-batch-task="${UI.escapeHtml(t.id)}">重试</button>`
+            : "") +
+          `</div>` +
+          (showPct
+            ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>`
+            : "") +
+          (status === "failed" && t.error
+            ? `<div class="queue-err">${UI.escapeHtml(t.error)}</div>`
+            : "") +
+          `</div>`
         );
       })
       .join("");
 
     el.innerHTML =
-      '<div class="batch-summary">' +
-      "<span>总数：<strong>" +
-      total +
-      "</strong></span>" +
-      '<span>完成：<strong style="color:var(--color-success)">' +
-      completed +
-      "</strong></span>" +
-      '<span>失败：<strong style="color:var(--color-error)">' +
-      failed +
-      "</strong></span>" +
-      "<span>进度：<strong>" +
-      percent +
-      "%</strong></span>" +
-      "</div>" +
-      '<div class="progress-track" style="margin-top:8px">' +
-      '<div class="progress-fill" style="width:' +
-      percent +
-      '%"></div>' +
-      "</div>" +
-      '<div class="task-queue">' +
-      (tasksHtml || '<div class="empty-state">暂无任务</div>') +
-      "</div>";
+      `<div class="batch-head">` +
+      `<div class="batch-counts">` +
+      `<span>完成 <b class="count-ok">${completed}</b> / ${total}</span>` +
+      (failed > 0 ? `<span>失败 <b class="count-err">${failed}</b></span>` : "") +
+      `</div>` +
+      `<span class="progress-pct">${overallPct}%</span>` +
+      `</div>` +
+      `<div class="progress-track"><div class="progress-fill${
+        done === total && total > 0 ? (failed > 0 ? " is-error" : " is-completed") : ""
+      }" style="width:${overallPct}%"></div></div>` +
+      `<div class="queue-list">${itemsHtml}</div>`;
   },
 
-  /* ---------- 渲染：历史记录 ---------- */
-  /**
-   * 渲染历史列表：顶部全选+批量删除工具栏，每条带 checkbox + 删除按钮。
-   * @param {Array} items - [{id,url,title,file_path,platform,time}]
-   */
+  /* ---------- 历史记录 ---------- */
   renderHistory(items) {
     const el = document.getElementById("history-list");
     if (!el) return;
     if (!items || items.length === 0) {
-      el.innerHTML = '<div class="empty-state">暂无历史记录</div>';
+      el.innerHTML = '<div class="empty-state">暂无记录</div>';
       return;
     }
-    // 顶部工具栏：全选 + 批量删除
-    const toolbar =
-      '<div class="history-toolbar">' +
-      '<label class="checkbox-label">' +
-      '<input type="checkbox" id="history-select-all" />' +
-      "<span>全选</span>" +
-      "</label>" +
-      '<button id="history-batch-delete-btn" class="btn btn-danger btn-sm" type="button" disabled>批量删除</button>' +
-      "</div>";
 
-    const listHtml = items
-      .map(
-        (item) =>
-          '<div class="list-item">' +
-          '<input type="checkbox" class="history-checkbox" data-id="' +
-          UI.escapeHtml(item.id) +
-          '" />' +
-          '<div class="list-item-main">' +
-          '<span class="list-item-title" title="' +
-          UI.escapeHtml(item.title || "") +
-          '">' +
-          UI.escapeHtml(item.title || item.url || "未知") +
-          "</span>" +
-          '<div class="list-item-meta">' +
-          (item.url
-            ? '<span title="' +
-              UI.escapeHtml(item.url) +
-              '">' +
-              UI.escapeHtml(item.url) +
-              "</span>"
+    const toolbar =
+      `<div class="list-toolbar">` +
+      `<label class="toggle-check"><input type="checkbox" id="history-select-all" /><span>全选</span></label>` +
+      `<button id="history-batch-delete-btn" class="btn btn-danger-ghost btn-xs" type="button" disabled>删除所选</button>` +
+      `</div>`;
+
+    const rows = items
+      .map((item) => {
+        const pName = UI.platformLabel(item.platform);
+        return (
+          `<div class="row-item">` +
+          `<input type="checkbox" class="row-check history-checkbox" data-id="${UI.escapeHtml(item.id)}" />` +
+          `<div class="row-main">` +
+          `<span class="row-title" title="${UI.escapeHtml(item.title || "")}">${UI.escapeHtml(item.title || item.url || "未命名")}</span>` +
+          `<div class="row-sub">` +
+          (pName
+            ? `<span class="pill pill-${UI.escapeHtml(item.platform)}">${UI.escapeHtml(pName)}</span>`
             : "") +
-          "<span>" +
-          UI.formatTime(item.time) +
-          "</span>" +
-          "</div>" +
-          "</div>" +
-          '<button class="btn btn-danger btn-sm history-delete" data-id="' +
-          UI.escapeHtml(item.id) +
-          '" type="button">删除</button>' +
-          "</div>"
-      )
+          `<span>${UI.formatTime(item.time)}</span>` +
+          `</div>` +
+          `</div>` +
+          `<div class="row-actions">` +
+          `<button class="btn btn-danger-ghost btn-xs history-delete" data-id="${UI.escapeHtml(item.id)}" type="button">删除</button>` +
+          `</div>` +
+          `</div>`
+        );
+      })
       .join("");
-    el.innerHTML = toolbar + listHtml;
+
+    el.innerHTML = toolbar + rows;
   },
 
-  /* ---------- 渲染：已下载文件 ---------- */
-  /**
-   * 渲染本地文件列表。
-   * @param {Array} files - [{name,size,path,mtime}]
-   */
+  /* ---------- 本地文件 ---------- */
   renderFiles(files) {
     const el = document.getElementById("files-list");
     if (!el) return;
@@ -420,50 +390,49 @@ const UI = {
       el.innerHTML = '<div class="empty-state">暂无文件</div>';
       return;
     }
+
     el.innerHTML = files
-      .map(
-        (f) =>
-          '<div class="list-item">' +
-          '<div class="list-item-main">' +
-          '<span class="list-item-title" title="' +
-          UI.escapeHtml(f.name || "") +
-          '">' +
-          UI.escapeHtml(f.name || "未知文件") +
-          "</span>" +
-          '<div class="list-item-meta">' +
-          "<span>" +
-          UI.formatFileSize(f.size) +
-          "</span>" +
-          "<span>" +
-          UI.formatTime(f.mtime) +
-          "</span>" +
-          "</div>" +
-          "</div>" +
-          "</div>"
-      )
+      .map((f) => {
+        const name = f.name || "";
+        const extMatch = /\.([a-z0-9]+)$/i.exec(name);
+        const ext = extMatch ? extMatch[1].toLowerCase() : "file";
+        const isAudio = ext === "mp3" || ext === "m4a" || ext === "flac" || ext === "wav";
+        const dlUrl = API.getFileDownloadUrl(name);
+        return (
+          `<div class="row-item">` +
+          `<span class="file-ext-badge${isAudio ? " is-audio" : ""}">${UI.escapeHtml(ext.slice(0, 4))}</span>` +
+          `<div class="row-main">` +
+          `<span class="row-title" title="${UI.escapeHtml(name)}">${UI.escapeHtml(name)}</span>` +
+          `<div class="row-sub">` +
+          `<span>${UI.formatFileSize(f.size) || "0 B"}</span>` +
+          `<span>·</span>` +
+          `<span>${UI.formatTime(f.mtime)}</span>` +
+          `</div>` +
+          `</div>` +
+          `<div class="row-actions">` +
+          `<a class="btn btn-ghost btn-xs" href="${UI.escapeHtml(dlUrl)}" download="${UI.escapeHtml(name)}">保存</a>` +
+          `<button class="btn btn-danger-ghost btn-xs file-delete" data-name="${UI.escapeHtml(name)}" type="button">删除</button>` +
+          `</div>` +
+          `</div>`
+        );
+      })
       .join("");
   },
 
-  /* ---------- 渲染：Toast 提示 ---------- */
-  /**
-   * 右上角浮层提示。info/success 3 秒消失，error 10 秒（方便复制错误信息）。
-   * @param {string} message
-   * @param {string} type - info / success / error
-   */
+  /* ---------- Toast ---------- */
   showToast(message, type = "info") {
     const container = document.getElementById("toast-container");
     if (!container) return;
     const toast = document.createElement("div");
     toast.className = "toast toast-" + type;
-    toast.textContent = message;
+    toast.innerHTML =
+      `<span class="toast-dot"></span><span>${UI.escapeHtml(message)}</span>`;
     container.appendChild(toast);
-    // 触发入场动画
     requestAnimationFrame(() => toast.classList.add("show"));
-    // error 类型显示更久，方便用户复制错误信息
-    const duration = type === "error" ? 10000 : 3000;
+    const duration = type === "error" ? 6000 : 2800;
     setTimeout(() => {
       toast.classList.remove("show");
-      setTimeout(() => toast.remove(), 300);
+      setTimeout(() => toast.remove(), 220);
     }, duration);
   },
 };

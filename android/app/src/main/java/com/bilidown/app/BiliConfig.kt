@@ -3,33 +3,78 @@ package com.bilidown.app
 import android.content.Context
 
 /**
- * B站登录配置管理：持久化 SESSDATA cookie。
- *
- * 替代 Python 版 backend/services/bili_config.py 的 bili_config.json 方案。
- * 用 SharedPreferences 存储，APP 重启后保留。
+ * B站登录凭据管理：持久化 SESSDATA / bili_jct / DedeUserID / refresh_token。
  */
 class BiliConfig(context: Context) {
 
     companion object {
         private const val PREFS_NAME = "bili_config"
         private const val KEY_SESSDATA = "sessdata"
+        private const val KEY_BILI_JCT = "bili_jct"
+        private const val KEY_DEDE_USER_ID = "dedeuserid"
+        private const val KEY_DEDE_CKMD5 = "dedeuserid_ckmd5"
+        private const val KEY_REFRESH_TOKEN = "refresh_token"
+        private const val KEY_DISCLAIMER_DISMISSED = "disclaimer_dismissed"
     }
 
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /**
-     * 读取已保存的 SESSDATA，无配置返回空串。
-     * 对应 Python 版 get_sessdata()
-     */
-    fun getSessdata(): String {
-        return prefs.getString(KEY_SESSDATA, "") ?: ""
+    fun isDisclaimerDismissed(): Boolean = prefs.getBoolean(KEY_DISCLAIMER_DISMISSED, false)
+
+    fun setDisclaimerDismissed(value: Boolean) {
+        prefs.edit().putBoolean(KEY_DISCLAIMER_DISMISSED, value).apply()
     }
 
-    /**
-     * 保存 SESSDATA，空串等价于清除。
-     * 对应 Python 版 set_sessdata()
-     */
+    fun getSessdata(): String = prefs.getString(KEY_SESSDATA, "") ?: ""
+
+    fun getCookies(): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        val entries = listOf(
+            "SESSDATA" to prefs.getString(KEY_SESSDATA, ""),
+            "bili_jct" to prefs.getString(KEY_BILI_JCT, ""),
+            "DedeUserID" to prefs.getString(KEY_DEDE_USER_ID, ""),
+            "DedeUserID__ckMd5" to prefs.getString(KEY_DEDE_CKMD5, "")
+        )
+        for ((k, v) in entries) {
+            val s = (v ?: "").trim()
+            if (s.isNotEmpty()) map[k] = s
+        }
+        return map
+    }
+
     fun setSessdata(value: String?) {
-        prefs.edit().putString(KEY_SESSDATA, value?.trim() ?: "").apply()
+        val cleaned = value?.trim() ?: ""
+        if (cleaned.isEmpty()) {
+            clearAuth()
+        } else {
+            prefs.edit().putString(KEY_SESSDATA, cleaned).apply()
+        }
+    }
+
+    fun setAuthData(
+        sessdata: String,
+        biliJct: String = "",
+        dedeUserId: String = "",
+        dedeCkMd5: String = "",
+        refreshToken: String = ""
+    ) {
+        prefs.edit().apply {
+            putString(KEY_SESSDATA, sessdata.trim())
+            if (biliJct.isNotEmpty()) putString(KEY_BILI_JCT, biliJct.trim())
+            if (dedeUserId.isNotEmpty()) putString(KEY_DEDE_USER_ID, dedeUserId.trim())
+            if (dedeCkMd5.isNotEmpty()) putString(KEY_DEDE_CKMD5, dedeCkMd5.trim())
+            if (refreshToken.isNotEmpty()) putString(KEY_REFRESH_TOKEN, refreshToken.trim())
+            apply()
+        }
+    }
+
+    fun clearAuth() {
+        prefs.edit()
+            .remove(KEY_SESSDATA)
+            .remove(KEY_BILI_JCT)
+            .remove(KEY_DEDE_USER_ID)
+            .remove(KEY_DEDE_CKMD5)
+            .remove(KEY_REFRESH_TOKEN)
+            .apply()
     }
 }

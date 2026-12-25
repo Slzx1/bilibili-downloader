@@ -7,14 +7,13 @@ plugins {
 android {
     namespace = "com.bilidown.app"
     compileSdk = 34
-    buildToolsVersion = "36.1.0"
 
     defaultConfig {
         applicationId = "com.bilidown.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
     }
 
     buildTypes {
@@ -79,4 +78,14 @@ dependencies {
 
     // ffmpeg-kit full-gpl（含 libmp3lame；min-gpl/https-gpl 的 maven 包缺失 libmp3lame，无法转码 MP3）
     implementation("com.arthenica:ffmpeg-kit-full-gpl:6.0-2")
+}
+
+// 构建前自动同步项目根 frontend/ 到 assets/frontend/，实现桌面端与 Android 端前端单一数据源
+val syncFrontend by tasks.registering(Sync::class) {
+    from(rootProject.file("../frontend"))
+    into(file("src/main/assets/frontend"))
+}
+
+tasks.named("preBuild") {
+    dependsOn(syncFrontend)
 }

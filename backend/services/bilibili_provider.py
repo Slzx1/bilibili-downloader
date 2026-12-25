@@ -1,13 +1,11 @@
 """B站专用数据提供者：直接调用 B站官方 API，绕过 yt-dlp 的 412 反爬问题。
 
 实现思路（逆向 B站 Web 端接口流程）：
-1. 访问 B站首页，从响应 Set-Cookie 获取 buvid3（B站风控指纹 cookie，无需登录）
-2. 调用 /x/web-interface/view 拿到视频元数据（cid/aid/title/封面/UP主/时长）
-3. 调用 /x/player/playurl 拿到 DASH 视频流和音频流 URL
-4. 用 requests 流式下载 video + audio 分片，再用 ffmpeg 合并为 mp4
-
-与 yt-dlp 的 B站 extractor 相比，本模块完全控制请求流程，
-不依赖 yt-dlp 的 UA/cookie 策略，从根本上规避 412。
+1. 规范化 URL，支持 b23.tv 短链重定向、裸 BV 号、分享文案与 ?p=N 分P 参数
+2. 访问 B站首页，从响应 Set-Cookie 获取 buvid3（风控指纹，无需登录），并注入已保存登录态
+3. 调用 /x/web-interface/view 拿到视频元数据与全部分P列表（pages）
+4. 调用 /x/player/playurl 拿到指定分P的 DASH 视频流和音频流 URL
+5. 用 requests 流式下载 video + audio 分片（支持断点续传与实时速率/ETA 计算），再用 ffmpeg 合并为 mp4
 """
 from __future__ import annotations
 
@@ -16,12 +14,13 @@ import tempfile
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import requests
 
 from ..config import DOWNLOAD_DIR
-from ._filename_utils import safe_filename as _safe_filename
+from ._filename_utils import safe_filename as _safe_filename, unique_output_path
+from ._url_utils import extract_url, match_domain
 from .bili_config import bili_config
 from .merger import merge_audio_video, convert_to_mp3, MergeError
 
@@ -35,7 +34,7 @@ _HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
         "AppleWebKit/537.36 (KHTML, like Gecko) "
-        "Chrome/120.0.0.0 Safari/537.36"
+        "Chrome/126.0.0.0 Safari/537.36"
     ),
     "Accept": "*/*",
     "Accept-Language": "zh-CN,zh;q=0.9",
@@ -43,59 +42,109 @@ _HEADERS = {
     "Origin": "https://www.bilibili.com",
 }
 
+_BVID_RE = re.compile(r"BV[0-9A-Za-z]{10}")
+_AVID_RE = re.compile(r"(?:^|[/?&])av(\d+)", re.IGNORECASE)
+
 
 def is_bilibili(url: str) -> bool:
-    """判断 URL 是否为 B站链接。"""
+    """判断 URL（或分享文案/裸 BV 号）是否为 B站链接。"""
+    cleaned = extract_url(url)
+    return match_domain(cleaned, "bilibili.com", "b23.tv")
+
+
+def _parse_fps(raw) -> float:
+    """安全解析帧率字段，兼容 '60'、'29.97' 与分数字符串 '30000/1001'。"""
+    if raw is None or raw == "":
+        return 0.0
+    if isinstance(raw, (int, float)):
+        return round(float(raw), 2)
+    s = str(raw).strip()
+    if "/" in s:
+        parts = s.split("/", 1)
+        try:
+            num, den = float(parts[0]), float(parts[1])
+            return round(num / den, 2) if den else 0.0
+        except ValueError:
+            return 0.0
     try:
-        netloc = urlparse(url).netloc.lower()
-    except Exception:
-        return False
-    return netloc.endswith("bilibili.com") or netloc.endswith("b23.tv")
+        return round(float(s), 2)
+    except ValueError:
+        return 0.0
 
 
-def _extract_bvid(url: str) -> str:
-    """从 URL 中提取 BVID（BV 开头的 12 位字符串）。
+def _resolve_short_url(sess: requests.Session, url: str) -> str:
+    """若为 b23.tv 短链，跟随重定向获取真实 bilibili.com 链接。"""
+    if not match_domain(url, "b23.tv"):
+        return url
+    try:
+        r = sess.get(url, allow_redirects=True, timeout=15)
+        if r.url:
+            return r.url
+    except requests.RequestException as e:
+        raise BiliError(f"解析 b23.tv 短链失败：{e}") from e
+    return url
 
-    支持形如：
-      https://www.bilibili.com/video/BV1KvLS64EK1/
-      https://www.bilibili.com/video/BV1KvLS64EK1/?spm_id_from=xxx
-      https://b23.tv/xxxxx (短链需调用方先解析)
-    """
-    m = re.search(r"BV[0-9A-Za-z]{10}", url)
+
+def _extract_video_id(url: str) -> tuple[str | None, int | None]:
+    """从 URL 中提取 (bvid, aid)。"""
+    m = _BVID_RE.search(url)
     if m:
-        return m.group(0)
-    raise BiliError("无法从 URL 提取 BVID，请确认是 B站视频链接")
+        return m.group(0), None
+    m_av = _AVID_RE.search(url)
+    if m_av:
+        return None, int(m_av.group(1))
+    raise BiliError("无法从链接提取视频 ID，请确认是 B站视频链接")
 
 
-def _new_session(sessdata: str = "") -> requests.Session:
-    """创建带浏览器伪装头的会话，并访问首页获取 buvid3 cookie。
+def _extract_page_num(url: str) -> int | None:
+    """从 URL 查询参数中提取分P号（如 ?p=3 -> 3）。"""
+    try:
+        qs = parse_qs(urlparse(url).query)
+        raw = (qs.get("p") or [None])[0]
+        if raw is not None:
+            p = int(raw)
+            if p >= 1:
+                return p
+    except (ValueError, TypeError):
+        pass
+    return None
 
-    Args:
-        sessdata: B站登录态 SESSDATA，非空时注入以解锁 1080P 及以上清晰度。
-    """
+
+def _new_session() -> requests.Session:
+    """创建带浏览器伪装头的会话，注入已保存登录态并获取 buvid3 cookie。"""
     sess = requests.Session()
     sess.headers.update(_HEADERS)
-    # 注入登录态 cookie（解锁高清清晰度）
-    if sessdata:
-        sess.cookies.set("SESSDATA", sessdata, domain=".bilibili.com")
-    # 访问首页拿 buvid3（B站风控指纹，无需登录）
+    for name, val in bili_config.get_cookies().items():
+        sess.cookies.set(name, val, domain=".bilibili.com")
     try:
         sess.get("https://www.bilibili.com/", timeout=10)
     except requests.RequestException:
-        # 首页失败不致命，后续 API 仍可能成功
         pass
     return sess
 
 
+def _fetch_view(sess: requests.Session, bvid: str | None, aid: int | None) -> dict:
+    """调用 view API 获取视频基本信息与分P列表。"""
+    params = {"bvid": bvid} if bvid else {"aid": aid}
+    try:
+        r = sess.get(
+            "https://api.bilibili.com/x/web-interface/view",
+            params=params,
+            timeout=15,
+        )
+        r.raise_for_status()
+        data = r.json()
+    except (requests.RequestException, ValueError) as e:
+        raise BiliError(f"请求 B站视频信息失败：{e}") from e
+
+    if data.get("code") != 0:
+        raise BiliError(f"B站返回错误：{data.get('message', '未知错误')}")
+
+    return data["data"]
+
+
 def _fetch_playurl(sess: requests.Session, bvid: str, cid: int, qn: int = 127) -> dict:
-    """调用 playurl API 获取 DASH 流信息。
-
-    Args:
-        qn: 请求的清晰度，服务端按权限返回可用列表。
-
-    Returns:
-        dash 字典（含 video / audio 流列表）。
-    """
+    """调用 playurl API 获取 DASH 流信息。"""
     try:
         r = sess.get(
             "https://api.bilibili.com/x/player/playurl",
@@ -104,112 +153,167 @@ def _fetch_playurl(sess: requests.Session, bvid: str, cid: int, qn: int = 127) -
         )
         r.raise_for_status()
         data = r.json()
-    except requests.RequestException as e:
-        raise BiliError(f"请求 B站 playurl API 失败：{e}") from e
+    except (requests.RequestException, ValueError) as e:
+        raise BiliError(f"请求 B站视频流失败：{e}") from e
 
     if data.get("code") != 0:
-        raise BiliError(f"B站 playurl API 返回错误：{data.get('message', '未知错误')}")
+        raise BiliError(f"B站返回错误：{data.get('message', '未知错误')}")
 
-    dash = data["data"].get("dash")
+    dash = (data.get("data") or {}).get("dash")
     if not dash:
         raise BiliError("该视频未返回 DASH 流，暂不支持（可尝试登录后重试）")
     return dash
 
 
-def _fetch_view(sess: requests.Session, bvid: str) -> dict:
-    """调用 view API 获取视频基本信息（cid/aid/title/封面/UP主/时长）。
-
-    Returns:
-        view API 的 data 字典。
-    """
-    try:
-        r = sess.get(
-            "https://api.bilibili.com/x/web-interface/view",
-            params={"bvid": bvid},
-            timeout=15,
-        )
-        r.raise_for_status()
-        data = r.json()
-    except requests.RequestException as e:
-        raise BiliError(f"请求 B站 view API 失败：{e}") from e
-
-    if data.get("code") != 0:
-        raise BiliError(f"B站 view API 返回错误：{data.get('message', '未知错误')}")
-
-    return data["data"]
-
-
 def _normalize_bili_formats(dash: dict) -> list[dict]:
-    """整理 formats 列表，按清晰度降序，同清晰度优先 avc1。"""
+    """整理 formats 列表，按清晰度降序，同清晰度优先 avc1（兼容度最高）。"""
     video_streams = dash.get("video", []) or []
-    # 按 qn 分组，每组取第一个（B站返回顺序通常 avc1 在前）
-    seen_qn: dict = {}
+    seen_qn: dict[int, dict] = {}
     for v in video_streams:
         qn = v.get("id")
-        if qn is not None and qn not in seen_qn:
+        if qn is None:
+            continue
+        existing = seen_qn.get(qn)
+        codec = str(v.get("codecs") or "")
+        # 同清晰度优先 avc1（H.264 兼容度最高），避免仅支持 HEVC/AV1 的播放器黑屏
+        if existing is None or (
+            "avc1" in codec.lower() and "avc1" not in str(existing.get("codecs") or "").lower()
+        ):
             seen_qn[qn] = v
 
     formats = []
     for qn in sorted(seen_qn.keys(), reverse=True):
         v = seen_qn[qn]
-        height = v.get("height", 0)
+        height = int(v.get("height") or 0)
+        fps = _parse_fps(v.get("frame_rate") or v.get("frameRate"))
         formats.append({
             "id": str(qn),
             "resolution": f"{height}p" if height else "unknown",
+            "height": height,
             "ext": "mp4",
-            "filesize": 0,  # DASH 流 B站不直接返回 filesize
+            "filesize": 0,
             "vcodec": v.get("codecs", "unknown"),
-            "acodec": "none",  # DASH 视频流无音频
-            "fps": float(v.get("frame_rate") or 0.0),
+            "acodec": "none",
+            "fps": fps,
             "_base_url": v.get("baseUrl") or v.get("base_url") or "",
         })
     return formats
 
 
-def parse_bilibili(url: str) -> dict:
-    """解析 B站视频元数据，返回与 parser.parse_video 一致的结构。
+def _format_speed(bytes_per_sec: float) -> str:
+    if bytes_per_sec <= 0:
+        return ""
+    if bytes_per_sec >= 1024 * 1024:
+        return f"{bytes_per_sec / (1024 * 1024):.1f} MB/s"
+    if bytes_per_sec >= 1024:
+        return f"{bytes_per_sec / 1024:.0f} KB/s"
+    return f"{int(bytes_per_sec)} B/s"
 
-    返回字段：title, thumbnail, duration, uploader, url, platform, formats, subtitles
-    formats 中每个条目的 id 即 B站清晰度 qn（如 "80"），下载时按此选择流。
-    内部字段 _dash / _bvid / _cid 供 download_bilibili 复用，避免重复请求。
+
+def _format_eta(seconds: float) -> str:
+    if seconds <= 0 or seconds > 86400:
+        return ""
+    sec = int(seconds)
+    m, s = divmod(sec, 60)
+    h, m = divmod(m, 60)
+    if h > 0:
+        return f"{h:02d}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+def parse_bilibili(url: str, page: int | None = None) -> dict:
+    """解析 B站视频元数据（支持短链、裸 BV、多P视频）。
+
+    Args:
+        url: B站视频链接或分享文案。
+        page: 指定分P号（1-based）；未传入时优先使用 URL 中的 ?p=N，默认 P1。
+
+    Returns:
+        包含 title, thumbnail, duration, uploader, url, platform, formats,
+        subtitles, pages, current_page 及内部复用字段的字典。
     """
-    bvid = _extract_bvid(url)
-    sess = _new_session(bili_config.get_sessdata())
+    cleaned_url = extract_url(url)
+    sess = _new_session()
+    resolved_url = _resolve_short_url(sess, cleaned_url)
 
-    # 步骤1：view API 拿基本信息
-    d = _fetch_view(sess, bvid)
-    cid = d.get("cid")
-    aid = d.get("aid")
+    bvid, aid = _extract_video_id(resolved_url)
+    target_page = page if (page is not None and page >= 1) else _extract_page_num(resolved_url)
+
+    # 步骤1：view API 拿基本信息与全部分P
+    d = _fetch_view(sess, bvid, aid)
+    bvid = d.get("bvid") or bvid
+    aid = d.get("aid") or aid
     title = d.get("title", "")
-    if not cid or not aid:
-        raise BiliError("未能获取视频 cid/aid")
+    raw_pages = d.get("pages") or []
 
-    # 步骤2：playurl API 拿 DASH 流（下载时复用，不再重复请求）
-    dash = _fetch_playurl(sess, bvid, cid)
+    pages = [
+        {
+            "page": int(p.get("page") or idx + 1),
+            "cid": int(p.get("cid") or 0),
+            "part": str(p.get("part") or f"P{idx + 1}"),
+            "duration": int(p.get("duration") or 0),
+        }
+        for idx, p in enumerate(raw_pages)
+        if p.get("cid")
+    ]
 
-    # 步骤3：整理 formats 列表，按清晰度降序，同清晰度优先 avc1
+    # 确定目标分P对应的 cid 与标题
+    current_page = 1
+    part_title = ""
+    duration = int(d.get("duration") or 0)
+    cid = d.get("cid")
+
+    if pages:
+        chosen = None
+        if target_page is not None:
+            chosen = next((p for p in pages if p["page"] == target_page), None)
+        if chosen is None:
+            chosen = pages[0]
+        current_page = chosen["page"]
+        cid = chosen["cid"]
+        part_title = chosen["part"]
+        if len(pages) > 1 and chosen["duration"] > 0:
+            duration = chosen["duration"]
+
+    if not cid or not bvid:
+        raise BiliError("未能获取视频 cid/bvid")
+
+    # 步骤2：playurl API 拿 DASH 流
+    dash = _fetch_playurl(sess, bvid, int(cid))
     formats = _normalize_bili_formats(dash)
+
+    pic = str(d.get("pic") or "")
+    if pic.startswith("http://"):
+        pic = "https://" + pic[7:]
+
+    canonical_url = f"https://www.bilibili.com/video/{bvid}"
+    if len(pages) > 1 and current_page > 1:
+        canonical_url += f"?p={current_page}"
 
     return {
         "title": title,
-        "thumbnail": d.get("pic", ""),
-        "duration": int(d.get("duration") or 0),
-        "uploader": d.get("owner", {}).get("name", ""),
-        "url": url,
+        "part_title": part_title if len(pages) > 1 else "",
+        "thumbnail": pic,
+        "duration": duration,
+        "uploader": (d.get("owner") or {}).get("name", ""),
+        "url": canonical_url,
         "platform": "bilibili",
         "formats": formats,
-        "subtitles": [],  # B站字幕走独立接口，暂不实现
+        "subtitles": [],
+        "pages": pages,
+        "current_page": current_page,
         # 内部字段：供 download_bilibili 复用，避免重复请求
         "_bvid": bvid,
-        "_cid": cid,
+        "_cid": int(cid),
         "_aid": aid,
         "_dash": dash,
+        "_session": sess,
     }
 
 
 def _pick_best_audio_url(dash: dict) -> str:
     """从 dash 中选带宽最高的音频流 URL。"""
-    audio_streams = dash.get("audio", []) or []
+    audio_streams = list(dash.get("audio", []) or [])
     if not audio_streams:
         raise BiliError("无音频流")
     audio_streams.sort(key=lambda a: a.get("bandwidth", 0), reverse=True)
@@ -226,19 +330,29 @@ def _cleanup_tmpfiles(paths) -> None:
             pass
 
 
-def download_bilibili(url: str, format_id, download_subtitles: bool, progress_callback) -> str:
-    """下载 B站视频：选择对应清晰度的 video 流 + 最高带宽 audio 流，ffmpeg 合并为 mp4。
+def _build_output_stem(info: dict, fallback: str) -> str:
+    """根据视频标题和分P信息构造安全文件名 stem。"""
+    base = info.get("title") or fallback
+    pages = info.get("pages") or []
+    if len(pages) > 1:
+        p = info.get("current_page", 1)
+        part = (info.get("part_title") or "").strip()
+        if part and part != base:
+            return _safe_filename(f"{base}_P{p}_{part}", fallback)
+        return _safe_filename(f"{base}_P{p}", fallback)
+    return _safe_filename(base, fallback)
 
-    Args:
-        url: B站视频 URL。
-        format_id: 清晰度 qn（如 "80"），None 则选最高可用。
-        download_subtitles: B站字幕暂不支持，忽略。
-        progress_callback: 进度回调，接收 {status, percent, speed, eta, file_path}。
 
-    Returns:
-        合并后 mp4 文件的绝对路径。
-    """
-    info = parse_bilibili(url)
+def download_bilibili(
+    url: str,
+    format_id,
+    download_subtitles: bool,
+    progress_callback,
+    page: int | None = None,
+    parsed_info: dict | None = None,
+) -> str:
+    """下载 B站视频：选择对应清晰度的 video 流 + 最高带宽 audio 流，ffmpeg 合并为 mp4。"""
+    info = parsed_info if (parsed_info and "_dash" in parsed_info) else parse_bilibili(url, page=page)
     formats = info["formats"]
     if not formats:
         raise BiliError("无可用视频流")
@@ -248,33 +362,32 @@ def download_bilibili(url: str, format_id, download_subtitles: bool, progress_ca
     selected = next((f for f in formats if f["id"] == target_qn), formats[0])
     if selected["id"] != target_qn and progress_callback:
         progress_callback({
-            "status": "downloading", "percent": 0,
-            "speed": f"降级到 {selected['resolution']}", "eta": "",
+            "status": "downloading",
+            "percent": 0,
+            "speed": f"已调整为 {selected['resolution']}",
+            "eta": "",
         })
 
     video_url = selected["_base_url"]
     if not video_url:
         raise BiliError(f"清晰度 {selected['resolution']} 无视频流 URL")
 
-    # 复用解析阶段缓存的 dash，选最高带宽音频流
     dash = info["_dash"]
     audio_url = _pick_best_audio_url(dash)
 
-    # 安全文件名 + 输出路径
-    safe_title = _safe_filename(info["title"], "video")
-    output_path = str(DOWNLOAD_DIR / f"{safe_title}.mp4")
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    stem = _build_output_stem(info, "video")
+    output_path = str(unique_output_path(DOWNLOAD_DIR, stem, ".mp4"))
 
-    # 临时分片文件：用 uuid 避免多任务并发冲突
     tmp_dir = Path(tempfile.gettempdir())
     tmp_id = uuid.uuid4().hex[:8]
     video_tmp = tmp_dir / f"bili_{tmp_id}_v.mp4"
     audio_tmp = tmp_dir / f"bili_{tmp_id}_a.m4a"
-    sess = _new_session(bili_config.get_sessdata())
+    sess = info.get("_session") or _new_session()
 
     try:
-        _stream_download(video_url, sess, video_tmp, progress_callback, 0, 80, "视频")
-        _stream_download(audio_url, sess, audio_tmp, progress_callback, 80, 95, "音频")
+        _stream_download(video_url, sess, video_tmp, progress_callback, 0, 82, "视频")
+        _stream_download(audio_url, sess, audio_tmp, progress_callback, 82, 95, "音频")
 
         if progress_callback:
             progress_callback({"status": "merging", "percent": 95, "speed": "合并中", "eta": ""})
@@ -282,71 +395,59 @@ def download_bilibili(url: str, format_id, download_subtitles: bool, progress_ca
             merge_audio_video(str(video_tmp), str(audio_tmp), output_path)
         except MergeError as e:
             raise BiliError(str(e)) from e
-        if progress_callback:
-            progress_callback({
-                "status": "completed", "percent": 100, "speed": "", "eta": "",
-                "file_path": output_path,
-            })
         return output_path
     finally:
         _cleanup_tmpfiles((video_tmp, audio_tmp))
 
 
-def download_bilibili_audio(url: str, progress_callback) -> str:
-    """仅下载 B站视频的音频流，用 ffmpeg 转为 mp3。
-
-    复用 parse_bilibili 缓存的 _dash 中的 audio 流列表，
-    选最高带宽音频流下载后转码。
-
-    Returns:
-        转码后 mp3 文件的绝对路径。
-    """
-    info = parse_bilibili(url)
+def download_bilibili_audio(
+    url: str,
+    progress_callback,
+    page: int | None = None,
+    parsed_info: dict | None = None,
+) -> str:
+    """仅下载 B站视频的音频流，用 ffmpeg 转为 mp3。"""
+    info = parsed_info if (parsed_info and "_dash" in parsed_info) else parse_bilibili(url, page=page)
     dash = info["_dash"]
     audio_url = _pick_best_audio_url(dash)
 
-    safe_title = _safe_filename(info["title"], "audio")
-    output_path = str(DOWNLOAD_DIR / f"{safe_title}.mp3")
     DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    stem = _build_output_stem(info, "audio")
+    output_path = str(unique_output_path(DOWNLOAD_DIR, stem, ".mp3"))
 
     tmp_dir = Path(tempfile.gettempdir())
     tmp_id = uuid.uuid4().hex[:8]
     audio_tmp = tmp_dir / f"bili_{tmp_id}_a.m4a"
-    sess = _new_session(bili_config.get_sessdata())
+    sess = info.get("_session") or _new_session()
 
     try:
         _stream_download(audio_url, sess, audio_tmp, progress_callback, 0, 90, "音频")
 
         if progress_callback:
-            progress_callback({"status": "merging", "percent": 90, "speed": "转码MP3中", "eta": ""})
+            progress_callback({"status": "merging", "percent": 90, "speed": "转码 MP3", "eta": ""})
         try:
             convert_to_mp3(str(audio_tmp), output_path)
         except MergeError as e:
             raise BiliError(str(e)) from e
-
-        if progress_callback:
-            progress_callback({
-                "status": "completed", "percent": 100, "speed": "", "eta": "",
-                "file_path": output_path,
-            })
         return output_path
     finally:
         _cleanup_tmpfiles((audio_tmp,))
 
 
-def _stream_download(url: str, sess: requests.Session, dest: Path,
-                     progress_callback, weight_start: int, weight_end: int, label: str) -> None:
-    """流式下载分片到 dest，按 weight 区间映射进度回调。
-
-    带断点续传重试（最多 3 次）：网络抖动时从已下载字节处继续，而非整体失败。
-    """
+def _stream_download(
+    url: str,
+    sess: requests.Session,
+    dest: Path,
+    progress_callback,
+    weight_start: int,
+    weight_end: int,
+    label: str,
+) -> None:
+    """流式下载分片到 dest，按 weight 区间映射进度，节流推送实时速度与 ETA。"""
     max_retries = 3
-    downloaded = 0
-    total = 0
 
     for attempt in range(1, max_retries + 1):
         try:
-            # 断点续传：若文件已部分存在，从当前大小继续
             resume_pos = dest.stat().st_size if dest.exists() else 0
             headers = {}
             if resume_pos > 0:
@@ -354,34 +455,47 @@ def _stream_download(url: str, sess: requests.Session, dest: Path,
 
             with sess.get(url, stream=True, timeout=(10, 60), headers=headers) as r:
                 if resume_pos > 0 and r.status_code == 200:
-                    # 服务端不支持 Range，从头来过
                     resume_pos = 0
                     mode = "wb"
                 else:
                     mode = "ab" if resume_pos > 0 else "wb"
                 r.raise_for_status()
-                total = int(r.headers.get("Content-Length", 0)) + resume_pos
+                content_len = int(r.headers.get("Content-Length", 0) or 0)
+                total = (content_len + resume_pos) if content_len > 0 else 0
                 downloaded = resume_pos
+                session_bytes = 0
+                start_ts = time.monotonic()
+                last_emit_ts = 0.0
+
                 with open(dest, mode) as f:
                     for chunk in r.iter_content(chunk_size=1024 * 64):
                         if not chunk:
                             continue
                         f.write(chunk)
-                        downloaded += len(chunk)
-                        if progress_callback and total:
+                        chunk_len = len(chunk)
+                        downloaded += chunk_len
+                        session_bytes += chunk_len
+
+                        now = time.monotonic()
+                        if progress_callback and total > 0 and (
+                            now - last_emit_ts >= 0.2 or downloaded >= total
+                        ):
+                            last_emit_ts = now
+                            elapsed = max(now - start_ts, 0.05)
+                            bps = session_bytes / elapsed
+                            remaining_bytes = max(total - downloaded, 0)
+                            eta_sec = (remaining_bytes / bps) if bps > 0 else 0
+                            ratio = min(downloaded / total, 1.0)
+                            percent = weight_start + int(ratio * (weight_end - weight_start))
                             try:
-                                ratio = downloaded / total
-                                percent = weight_start + int(ratio * (weight_end - weight_start))
                                 progress_callback({
                                     "status": "downloading",
                                     "percent": percent,
-                                    "speed": f"{label} {downloaded // 1024}KB/{total // 1024}KB",
-                                    "eta": "",
+                                    "speed": _format_speed(bps),
+                                    "eta": _format_eta(eta_sec),
                                 })
                             except Exception:
-                                # 进度回调失败不影响下载
                                 pass
-            # 下载成功，退出重试循环
             return
         except (requests.Timeout, requests.ConnectionError) as e:
             if attempt < max_retries:
