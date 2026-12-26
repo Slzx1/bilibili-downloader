@@ -132,6 +132,19 @@ button, input, textarea, select {
   color: inherit;
 }
 
+button, a, label, summary, [role="tab"] {
+  -webkit-tap-highlight-color: transparent;
+}
+
+button:focus, a:focus, [role="tab"]:focus, summary:focus {
+  outline: none;
+}
+
+button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent);
+}
+
 /* ---------- Shell & Topbar ---------- */
 .app-shell {
   min-height: 100vh;
@@ -165,18 +178,6 @@ button, input, textarea, select {
   gap: 9px;
 }
 
-.brand-mark {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--ink);
-  color: var(--bg-surface);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
 .brand-name {
   margin: 0;
   font-size: 15px;
@@ -185,6 +186,7 @@ button, input, textarea, select {
 }
 
 .nav-tabs {
+  position: relative;
   display: inline-flex;
   align-items: center;
   padding: 3px;
@@ -193,7 +195,29 @@ button, input, textarea, select {
   border: 1px solid var(--border);
 }
 
+.nav-tabs .tab-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms var(--ease);
+}
+
+.nav-tabs .tab-indicator.is-ready {
+  opacity: 1;
+}
+
 .nav-tab {
+  position: relative;
+  z-index: 1;
   border: none;
   background: transparent;
   color: var(--ink-secondary);
@@ -204,17 +228,19 @@ button, input, textarea, select {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color var(--dur) var(--ease), background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  transition: color 200ms var(--ease), transform 120ms var(--ease);
 }
 
 .nav-tab:hover {
   color: var(--ink);
 }
 
+.nav-tab:active {
+  transform: scale(0.96);
+}
+
 .nav-tab.is-active {
-  background: var(--bg-surface);
   color: var(--ink);
-  box-shadow: var(--shadow-xs);
 }
 
 .topbar-actions {
@@ -242,12 +268,16 @@ button, input, textarea, select {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), transform 120ms var(--ease);
 }
 
 .account-pill:hover {
   background: var(--bg-subtle);
   border-color: var(--border-strong);
+}
+
+.account-pill:active {
+  transform: scale(0.95);
 }
 
 .account-pill.is-avatar-only {
@@ -301,7 +331,7 @@ button, input, textarea, select {
   width: 32px;
   height: 32px;
   padding: 0;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-pill);
   border: 1px solid transparent;
   background: transparent;
   color: var(--ink-secondary);
@@ -309,12 +339,16 @@ button, input, textarea, select {
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform 120ms var(--ease);
 }
 
 .icon-btn:hover {
   background: var(--bg-subtle);
   color: var(--ink);
+}
+
+.icon-btn:active {
+  transform: scale(0.92);
 }
 
 .icon-btn-sm {
@@ -566,6 +600,10 @@ button, input, textarea, select {
   border-color: var(--border-strong);
 }
 
+.format-chip:active {
+  transform: scale(0.96);
+}
+
 .format-chip input {
   position: absolute;
   opacity: 0;
@@ -576,6 +614,7 @@ button, input, textarea, select {
   background: var(--accent-soft);
   border-color: var(--accent);
   color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft);
 }
 
 .chip-res {
@@ -613,12 +652,16 @@ button, input, textarea, select {
   border: 1px solid var(--border);
   background: var(--bg-subtle);
   cursor: pointer;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), transform 120ms var(--ease);
   min-width: 0;
 }
 
 .page-chip:hover {
   background: var(--bg-hover);
+}
+
+.page-chip:active {
+  transform: scale(0.98);
 }
 
 .page-chip.is-checked {
@@ -1029,6 +1072,86 @@ button, input, textarea, select {
   word-break: break-word;
 }
 
+/* ---------- Independent Active Tasks ---------- */
+.active-tasks {
+  margin-top: 16px;
+  animation: fadeUp 220ms var(--ease);
+}
+
+.active-tasks-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.active-tasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.active-task-card {
+  padding: 13px 15px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  animation: fadeUp 200ms var(--ease);
+}
+
+.active-task-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.active-task-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-dismiss-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.task-dismiss-btn:hover {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+
+.active-task-card .progress-panel {
+  margin-top: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.active-task-card .batch-status {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
 /* ---------- Library (History & Files) ---------- */
 .library-head {
   display: flex;
@@ -1039,6 +1162,7 @@ button, input, textarea, select {
 }
 
 .segmented {
+  position: relative;
   display: inline-flex;
   padding: 3px;
   border-radius: 9px;
@@ -1046,7 +1170,29 @@ button, input, textarea, select {
   border: 1px solid var(--border);
 }
 
+.segmented .tab-indicator {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 0;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 150ms var(--ease);
+}
+
+.segmented .tab-indicator.is-ready {
+  opacity: 1;
+}
+
 .seg-btn {
+  position: relative;
+  z-index: 1;
   border: none;
   background: transparent;
   color: var(--ink-secondary);
@@ -1055,17 +1201,20 @@ button, input, textarea, select {
   padding: 5px 12px;
   border-radius: 6px;
   cursor: pointer;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  white-space: nowrap;
+  transition: color 200ms var(--ease), transform 120ms var(--ease);
 }
 
 .seg-btn:hover {
   color: var(--ink);
 }
 
+.seg-btn:active {
+  transform: scale(0.96);
+}
+
 .seg-btn.is-active {
-  background: var(--bg-surface);
   color: var(--ink);
-  box-shadow: var(--shadow-xs);
 }
 
 .library-actions {

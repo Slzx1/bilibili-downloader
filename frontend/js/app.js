@@ -5,9 +5,7 @@
 document.addEventListener("DOMContentLoaded", () => {
   const state = {
     parsedData: null,
-    currentES: null,
-    singleBatchTimer: null,
-    singleBatchId: null,
+    activeTasks: new Map(), // cardId -> { kind: "single"|"batch", id, es?, timer?, meta }
     batchTimer: null,
     batchId: null,
     qrTimer: null,
@@ -25,6 +23,9 @@ document.addEventListener("DOMContentLoaded", () => {
   const pasteUrlBtn = document.getElementById("paste-url-btn");
   const parseBtn = document.getElementById("parse-btn");
   const parseResult = document.getElementById("parse-result");
+  const activeTasksSection = document.getElementById("active-tasks");
+  const activeTasksList = document.getElementById("active-tasks-list");
+  const clearDoneTasksBtn = document.getElementById("clear-done-tasks-btn");
 
   const batchUrls = document.getElementById("batch-urls");
   const batchQualitySelect = document.getElementById("batch-quality-select");
@@ -74,6 +75,42 @@ document.addEventListener("DOMContentLoaded", () => {
   const proxyClearBtn = document.getElementById("proxy-clear-btn");
   const proxyEffective = document.getElementById("proxy-effective");
 
+  /* ---------- 滑动标签指示器 ---------- */
+  const navTabsEl = document.querySelector(".nav-tabs");
+  const libSegmentedEl = document.querySelector("#panel-library .segmented");
+  const modalSegmentedEl = document.querySelector("#settings-modal .segmented");
+
+  function syncTabIndicator(container, instant = false) {
+    if (!container) return;
+    const indicator = container.querySelector(".tab-indicator");
+    const activeBtn = container.querySelector(".is-active:not([hidden])");
+    if (!indicator || !activeBtn) return;
+    const width = activeBtn.offsetWidth;
+    if (!width) return;
+    if (instant) {
+      indicator.style.transition = "none";
+    }
+    indicator.style.width = width + "px";
+    indicator.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
+    indicator.classList.add("is-ready");
+    if (instant) {
+      indicator.offsetWidth; // 强制回流后再恢复过渡，避免首次加载滑入
+      indicator.style.transition = "";
+    }
+  }
+
+  function syncAllVisibleIndicators(instant = false) {
+    syncTabIndicator(navTabsEl, instant);
+    if (!document.getElementById("panel-library").hidden) {
+      syncTabIndicator(libSegmentedEl, instant);
+    }
+    if (!modal.hidden) {
+      syncTabIndicator(modalSegmentedEl, instant);
+    }
+  }
+
+  window.addEventListener("resize", () => syncAllVisibleIndicators(true));
+
   /* ---------- 主题切换 ---------- */
   themeToggleBtn.addEventListener("click", () => {
     const isDark = document.documentElement.getAttribute("data-theme") === "dark";
@@ -100,10 +137,12 @@ document.addEventListener("DOMContentLoaded", () => {
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-selected", String(active));
     });
+    syncTabIndicator(navTabsEl);
     document.getElementById("panel-single").hidden = tab !== "single";
     document.getElementById("panel-batch").hidden = tab !== "batch";
     document.getElementById("panel-library").hidden = tab !== "library";
     if (tab === "library") {
+      requestAnimationFrame(() => syncTabIndicator(libSegmentedEl, true));
       refreshLibrary(false);
     }
   }
@@ -117,6 +156,7 @@ document.addEventListener("DOMContentLoaded", () => {
         b.classList.toggle("is-active", active);
         b.setAttribute("aria-selected", String(active));
       });
+      syncTabIndicator(libSegmentedEl);
       historyView.hidden = state.activeLib !== "history";
       filesView.hidden = state.activeLib !== "files";
     });
@@ -177,7 +217,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return msg.replace(/^\[[a-z_]+\]\s*/i, "");
   }
 
-  /* ---------- 解析流程 ---------- */
+  /* ---------- 解析流程（不影响下方正在进行的下载任务） ---------- */
   parseBtn.addEventListener("click", handleParse);
 
   async function handleParse() {
@@ -189,7 +229,6 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     parseBtn.disabled = true;
     parseBtn.textContent = "解析中…";
-    stopSingleSubscriptions();
 
     try {
       const data = await API.parse(url);
@@ -207,9 +246,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   /* ---------- 单视频 / 多P 交互 ---------- */
-  function getSelectedFormatId() {
+  function getSelectedFormat() {
     const checked = parseResult.querySelector('input[name="format-id"]:checked');
-    return checked ? checked.value : null;
+    if (!checked) return { id: null, label: "" };
+    const chip = checked.closest(".format-chip");
+    const resEl = chip ? chip.querySelector(".chip-res") : null;
+    return { id: checked.value, label: resEl ? resEl.textContent : "" };
   }
 
   function getSelectedPages() {
@@ -283,16 +325,6 @@ document.addEventListener("DOMContentLoaded", () => {
         if (chip) chip.classList.toggle("is-checked", b.checked);
       });
       updatePageSelectionSummary();
-      return;
-    }
-    const retrySingle = e.target.closest("[data-retry-task]");
-    if (retrySingle) {
-      handleRetrySingleTask(retrySingle.dataset.retryTask);
-      return;
-    }
-    const retryBatchTask = e.target.closest("[data-retry-batch-task]");
-    if (retryBatchTask && state.singleBatchId) {
-      handleRetryBatchTask(retryBatchTask.dataset.retryBatchTask, state.singleBatchId, "progress-container", true);
     }
   });
 
@@ -303,25 +335,61 @@ document.addEventListener("DOMContentLoaded", () => {
     if (a) a.disabled = disabled;
   }
 
-  function stopSingleSubscriptions() {
-    if (state.currentES) {
-      state.currentES.close();
-      state.currentES = null;
+  function syncClearDoneBtn() {
+    if (!clearDoneTasksBtn || !activeTasksList) return;
+    const hasDone = !!activeTasksList.querySelector(
+      '.active-task-card[data-state="completed"], .active-task-card[data-state="failed"]'
+    );
+    clearDoneTasksBtn.hidden = !hasDone;
+  }
+
+  function dismissActiveCard(cardId) {
+    const entry = state.activeTasks.get(cardId);
+    if (entry) {
+      if (entry.es) entry.es.close();
+      if (entry.timer) clearInterval(entry.timer);
+      state.activeTasks.delete(cardId);
     }
-    if (state.singleBatchTimer) {
-      clearInterval(state.singleBatchTimer);
-      state.singleBatchTimer = null;
-    }
-    state.singleBatchId = null;
+    UI.removeActiveTaskCard(cardId);
+    syncClearDoneBtn();
+  }
+
+  if (clearDoneTasksBtn) {
+    clearDoneTasksBtn.addEventListener("click", () => {
+      activeTasksList
+        .querySelectorAll('.active-task-card[data-state="completed"]')
+        .forEach((card) => dismissActiveCard(card.dataset.cardId));
+    });
+  }
+
+  if (activeTasksList) {
+    activeTasksList.addEventListener("click", (e) => {
+      const dismissBtn = e.target.closest("[data-dismiss-card]");
+      if (dismissBtn) {
+        dismissActiveCard(dismissBtn.dataset.dismissCard);
+        return;
+      }
+      const retrySingle = e.target.closest("[data-retry-task]");
+      if (retrySingle) {
+        handleRetrySingleTask(retrySingle.dataset.retryTask);
+        return;
+      }
+      const retryBatchTask = e.target.closest("[data-retry-batch-task]");
+      if (retryBatchTask) {
+        const bId = retryBatchTask.dataset.batchId;
+        if (bId) handleRetryActiveBatchTask(retryBatchTask.dataset.retryBatchTask, bId);
+      }
+    });
   }
 
   async function handleSingleDownload(audioOnly) {
     if (!state.parsedData) return;
-    const url = state.parsedData.url;
-    const formatId = audioOnly ? null : getSelectedFormatId();
+    const data = state.parsedData;
+    const url = data.url;
+    const fmt = audioOnly ? { id: null, label: "MP3" } : getSelectedFormat();
     const subsCb = !audioOnly && document.getElementById("download-subtitles");
     const downloadSubs = !!(subsCb && subsCb.checked);
-    const hasPages = (state.parsedData.pages || []).length > 1;
+    const hasPages = (data.pages || []).length > 1;
     const selectedPages = hasPages ? getSelectedPages() : [];
 
     if (hasPages && selectedPages.length === 0) {
@@ -330,63 +398,128 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     setSingleBtns(true);
-    stopSingleSubscriptions();
-
-    // 勾选多个分P：自动走批量分P队列
-    if (selectedPages.length > 1) {
-      try {
-        const { batch_id } = await API.batch([url], formatId, downloadSubs, audioOnly, selectedPages);
-        state.singleBatchId = batch_id;
-        pollBatch(batch_id, "progress-container", true);
-      } catch (e) {
-        UI.showToast(cleanError(e.message), "error");
-        setSingleBtns(false);
-      }
-      return;
-    }
-
-    // 单视频或单个分P
-    const page = selectedPages.length === 1 ? selectedPages[0] : (state.parsedData.current_page || null);
     try {
-      const { task_id } = await API.download(url, formatId, downloadSubs, audioOnly, hasPages ? page : null);
-      subscribeSingleTask(task_id, audioOnly);
+      // 勾选多个分P：创建独立多P队列卡片
+      if (selectedPages.length > 1) {
+        const { batch_id } = await API.batch([url], fmt.id, downloadSubs, audioOnly, selectedPages);
+        const meta = {
+          title: data.title || url,
+          badge: `${selectedPages.length}P · ${audioOnly ? "MP3" : fmt.label || "视频"}`,
+        };
+        startActiveBatchPolling(batch_id, meta);
+        UI.showToast(`已加入下载队列 (${selectedPages.length}P)`, "info");
+        return;
+      }
+
+      // 单视频或单个分P：创建独立任务卡片，不阻塞继续解析其他链接
+      const page = selectedPages.length === 1 ? selectedPages[0] : (data.current_page || null);
+      const { task_id } = await API.download(url, fmt.id, downloadSubs, audioOnly, hasPages ? page : null);
+      let taskTitle = data.title || url;
+      if (hasPages && page) {
+        const pInfo = (data.pages || []).find((p) => p.page === page);
+        taskTitle = pInfo ? `${taskTitle} · P${page} ${pInfo.part}` : `${taskTitle} · P${page}`;
+      }
+      const meta = { title: taskTitle, badge: audioOnly ? "MP3" : fmt.label || "视频", audioOnly };
+      subscribeSingleTask(task_id, meta);
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
+    } finally {
+      // 任务创建后立即恢复按钮，支持继续解析与并发下载其他视频
       setSingleBtns(false);
     }
   }
 
-  function subscribeSingleTask(taskId, audioOnly = false) {
-    UI.renderProgress(taskId, { status: "pending", percent: 0, speed: "", eta: "" });
-    state.currentES = API.subscribeProgress(
+  function subscribeSingleTask(taskId, meta = {}) {
+    const cardId = "task-" + taskId;
+    const prev = state.activeTasks.get(cardId);
+    if (prev && prev.es) prev.es.close();
+
+    UI.renderProgress(taskId, { status: "pending", percent: 0, speed: "", eta: "" }, meta);
+    syncClearDoneBtn();
+
+    const entry = { kind: "single", id: taskId, meta, es: null };
+    state.activeTasks.set(cardId, entry);
+
+    entry.es = API.subscribeProgress(
       taskId,
       (msg) => {
-        UI.renderProgress(taskId, msg);
+        UI.renderProgress(taskId, msg, meta);
         if (msg.type === "completed") {
-          UI.showToast(audioOnly ? "音频已保存" : "下载完成", "success");
+          UI.showToast(meta.audioOnly ? "音频已保存" : "下载完成", "success");
+          syncClearDoneBtn();
           loadHistory();
           loadFiles();
         } else if (msg.type === "error") {
           UI.showToast(cleanError(msg.error), "error");
+          syncClearDoneBtn();
         }
       },
-      (err) => UI.showToast(err.message || "进度连接异常", "error"),
+      (err) => {
+        UI.showToast(err.message || "进度连接异常", "error");
+        syncClearDoneBtn();
+      },
       () => {
-        state.currentES = null;
-        setSingleBtns(false);
+        entry.es = null;
+        syncClearDoneBtn();
       }
     );
   }
 
   async function handleRetrySingleTask(taskId) {
-    setSingleBtns(true);
-    stopSingleSubscriptions();
+    const cardId = "task-" + taskId;
+    const existing = state.activeTasks.get(cardId);
+    const meta = (existing && existing.meta) || {};
     try {
       await API.retryTask(taskId);
-      subscribeSingleTask(taskId, false);
+      subscribeSingleTask(taskId, meta);
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
-      setSingleBtns(false);
+    }
+  }
+
+  function startActiveBatchPolling(batchId, meta = {}) {
+    const cardId = "batch-" + batchId;
+    const prev = state.activeTasks.get(cardId);
+    if (prev && prev.timer) clearInterval(prev.timer);
+
+    const entry = { kind: "batch", id: batchId, meta, timer: null };
+    state.activeTasks.set(cardId, entry);
+
+    const fetchOnce = async () => {
+      try {
+        const batch = await API.getBatchStatus(batchId);
+        UI.renderBatchStatus(batch, "active-card", meta);
+        syncClearDoneBtn();
+        if (batch.completed + batch.failed >= batch.total && batch.total > 0) {
+          if (entry.timer) {
+            clearInterval(entry.timer);
+            entry.timer = null;
+          }
+          const ok = batch.failed === 0;
+          UI.showToast(
+            ok ? `已完成 ${batch.completed} 项` : `完成 ${batch.completed} 项，失败 ${batch.failed} 项`,
+            ok ? "success" : "error"
+          );
+          loadHistory();
+          loadFiles();
+        }
+      } catch (_) {}
+    };
+
+    fetchOnce();
+    entry.timer = setInterval(fetchOnce, 1200);
+  }
+
+  async function handleRetryActiveBatchTask(taskId, batchId) {
+    const cardId = "batch-" + batchId;
+    const entry = state.activeTasks.get(cardId);
+    try {
+      await API.retryTask(taskId);
+      if (!entry || !entry.timer) {
+        startActiveBatchPolling(batchId, (entry && entry.meta) || {});
+      }
+    } catch (e) {
+      UI.showToast(cleanError(e.message), "error");
     }
   }
 
@@ -403,20 +536,14 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  async function pollBatch(batchId, containerId, isSinglePanel) {
+  async function pollBatch(batchId) {
     const fetchOnce = async () => {
       try {
         const batch = await API.getBatchStatus(batchId);
-        UI.renderBatchStatus(batch, containerId);
+        UI.renderBatchStatus(batch, "batch-status");
         if (batch.completed + batch.failed >= batch.total && batch.total > 0) {
-          if (isSinglePanel) {
-            clearInterval(state.singleBatchTimer);
-            state.singleBatchTimer = null;
-            setSingleBtns(false);
-          } else {
-            stopBatchPolling();
-            setBatchBtns(false);
-          }
+          stopBatchPolling();
+          setBatchBtns(false);
           const ok = batch.failed === 0;
           UI.showToast(
             ok ? `已完成 ${batch.completed} 项` : `完成 ${batch.completed} 项，失败 ${batch.failed} 项`,
@@ -429,9 +556,7 @@ document.addEventListener("DOMContentLoaded", () => {
     };
 
     await fetchOnce();
-    const timer = setInterval(fetchOnce, 1200);
-    if (isSinglePanel) state.singleBatchTimer = timer;
-    else state.batchTimer = timer;
+    state.batchTimer = setInterval(fetchOnce, 1200);
   }
 
   async function handleBatchDownload(audioOnly) {
@@ -452,26 +577,19 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       const { batch_id } = await API.batch(urls, formatId, downloadSubs, audioOnly);
       state.batchId = batch_id;
-      await pollBatch(batch_id, "batch-status", false);
+      await pollBatch(batch_id);
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
       setBatchBtns(false);
     }
   }
 
-  async function handleRetryBatchTask(taskId, batchId, containerId, isSinglePanel) {
+  async function handleRetryBatchTask(taskId, batchId) {
     try {
       await API.retryTask(taskId);
-      if (isSinglePanel) {
-        if (!state.singleBatchTimer) {
-          setSingleBtns(true);
-          pollBatch(batchId, containerId, true);
-        }
-      } else {
-        if (!state.batchTimer) {
-          setBatchBtns(true);
-          pollBatch(batchId, containerId, false);
-        }
+      if (!state.batchTimer) {
+        setBatchBtns(true);
+        pollBatch(batchId);
       }
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
@@ -484,7 +602,7 @@ document.addEventListener("DOMContentLoaded", () => {
   batchStatusEl.addEventListener("click", (e) => {
     const btn = e.target.closest("[data-retry-batch-task]");
     if (btn && state.batchId) {
-      handleRetryBatchTask(btn.dataset.retryBatchTask, state.batchId, "batch-status", false);
+      handleRetryBatchTask(btn.dataset.retryBatchTask, state.batchId);
     }
   });
 
@@ -829,7 +947,7 @@ document.addEventListener("DOMContentLoaded", () => {
   /* ---------- 弹窗控制 ---------- */
   function openModal(tab = "account") {
     modal.hidden = false;
-    switchModalTab(tab);
+    switchModalTab(tab, true);
   }
 
   function closeModal() {
@@ -837,7 +955,7 @@ document.addEventListener("DOMContentLoaded", () => {
     stopQrPolling();
   }
 
-  function switchModalTab(tab) {
+  function switchModalTab(tab, instant = false) {
     const isAccount = tab === "account";
     modalTabAccount.classList.toggle("is-active", isAccount);
     modalTabAccount.setAttribute("aria-selected", String(isAccount));
@@ -845,6 +963,7 @@ document.addEventListener("DOMContentLoaded", () => {
     modalTabNetwork.setAttribute("aria-selected", String(!isAccount));
     modalPaneAccount.hidden = !isAccount;
     modalPaneNetwork.hidden = isAccount;
+    requestAnimationFrame(() => syncTabIndicator(modalSegmentedEl, instant));
 
     if (isAccount) {
       if (!state.biliUser || !state.biliUser.logged_in) {
@@ -911,6 +1030,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   /* ---------- 初始化 ---------- */
   syncUrlFieldUI();
+  requestAnimationFrame(() => syncTabIndicator(navTabsEl, true));
   loadSettings();
   loadBiliStatus();
   loadHistory();

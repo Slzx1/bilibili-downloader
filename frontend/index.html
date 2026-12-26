@@ -29,6 +29,7 @@
         </div>
 
         <nav class="nav-tabs" role="tablist" aria-label="功能导航">
+          <span class="tab-indicator" aria-hidden="true"></span>
           <button class="nav-tab is-active" id="tab-btn-single" data-tab="single" role="tab" aria-selected="true" type="button">下载</button>
           <button class="nav-tab" id="tab-btn-batch" data-tab="batch" role="tab" aria-selected="false" type="button">批量</button>
           <button class="nav-tab" id="tab-btn-library" data-tab="library" role="tab" aria-selected="false" type="button">记录</button>
@@ -91,8 +92,17 @@
           <button id="parse-btn" class="btn btn-primary parse-submit" type="button">解析</button>
         </div>
 
-        <!-- 解析结果与进度容器 -->
+        <!-- 解析结果容器（重新解析不影响下方进行中的下载任务） -->
         <div id="parse-result" class="result-card" hidden></div>
+
+        <!-- 独立进行中/最近下载任务列表 -->
+        <div id="active-tasks" class="active-tasks surface-card" hidden>
+          <div class="active-tasks-head">
+            <span class="block-label" id="active-tasks-title">下载任务</span>
+            <button id="clear-done-tasks-btn" class="btn btn-ghost btn-xs" type="button" hidden>清除已完成</button>
+          </div>
+          <div id="active-tasks-list" class="active-tasks-list"></div>
+        </div>
       </section>
 
       <!-- 面板 2：批量下载 -->
@@ -138,6 +148,7 @@
         <div class="surface-card">
           <div class="library-head">
             <div class="segmented" role="tablist" aria-label="记录视图">
+              <span class="tab-indicator" aria-hidden="true"></span>
               <button class="seg-btn is-active" id="lib-tab-history" data-lib="history" role="tab" aria-selected="true" type="button">历史</button>
               <button class="seg-btn" id="lib-tab-files" data-lib="files" role="tab" aria-selected="false" type="button">本地文件</button>
             </div>
@@ -176,6 +187,7 @@
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
       <div class="modal-head">
         <div class="segmented" role="tablist">
+          <span class="tab-indicator" aria-hidden="true"></span>
           <button class="seg-btn is-active" id="modal-tab-account" data-modal-tab="account" role="tab" aria-selected="true" type="button">B站账号</button>
           <button class="seg-btn" id="modal-tab-network" data-modal-tab="network" role="tab" aria-selected="false" type="button">代理</button>
         </div>

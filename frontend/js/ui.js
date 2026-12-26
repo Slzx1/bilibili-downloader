@@ -206,8 +206,7 @@ const UI = {
       `<button id="download-audio-btn" class="btn btn-secondary" type="button">仅音频 MP3</button>` +
       `<button id="download-btn" class="btn btn-primary" type="button">下载视频</button>` +
       `</div>` +
-      `</div>` +
-      `<div id="progress-container"></div>`;
+      `</div>`;
   },
 
   clearParseResult() {
@@ -218,14 +217,53 @@ const UI = {
     }
   },
 
-  /* ---------- 单任务进度（原地更新，平滑动画） ---------- */
-  renderProgress(task_id, progress) {
-    const container = document.getElementById("progress-container");
-    if (!container) return;
+  /* ---------- 独立任务卡片（多任务并行，重新解析不覆盖） ---------- */
+  ensureActiveTaskCard(cardId, meta = {}) {
+    const section = document.getElementById("active-tasks");
+    const list = document.getElementById("active-tasks-list");
+    if (!section || !list) return null;
+    section.hidden = false;
 
-    let panel = container.querySelector('.progress-panel[data-task-id="' + task_id + '"]');
+    let card = list.querySelector('.active-task-card[data-card-id="' + cardId + '"]');
+    if (!card) {
+      card = document.createElement("div");
+      card.className = "active-task-card";
+      card.dataset.cardId = cardId;
+      const title = meta.title || "下载任务";
+      const badge = meta.badge ? `<span class="pill">${UI.escapeHtml(meta.badge)}</span>` : "";
+      card.innerHTML =
+        `<div class="active-task-head">` +
+        `<span class="active-task-title" title="${UI.escapeHtml(title)}">${UI.escapeHtml(title)}</span>` +
+        badge +
+        `<button type="button" class="task-dismiss-btn" data-dismiss-card="${UI.escapeHtml(cardId)}" title="移除" aria-label="移除" hidden>` +
+        `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>` +
+        `</button>` +
+        `</div>` +
+        `<div class="active-task-body"></div>`;
+      list.prepend(card);
+    }
+    return card;
+  },
+
+  removeActiveTaskCard(cardId) {
+    const section = document.getElementById("active-tasks");
+    const list = document.getElementById("active-tasks-list");
+    if (!list) return;
+    const card = list.querySelector('.active-task-card[data-card-id="' + cardId + '"]');
+    if (card) card.remove();
+    if (section && list.children.length === 0) {
+      section.hidden = true;
+    }
+  },
+
+  /* ---------- 单任务进度（原地更新，平滑动画） ---------- */
+  renderProgress(task_id, progress, meta = {}) {
+    const card = UI.ensureActiveTaskCard("task-" + task_id, meta);
+    if (!card) return;
+    const body = card.querySelector(".active-task-body");
+    let panel = body.querySelector('.progress-panel[data-task-id="' + task_id + '"]');
     if (!panel) {
-      container.innerHTML = "";
+      body.innerHTML = "";
       panel = document.createElement("div");
       panel.className = "progress-panel";
       panel.dataset.taskId = task_id;
@@ -240,7 +278,7 @@ const UI = {
         `</div>` +
         `<div class="progress-track"><div class="progress-fill"></div></div>` +
         `<div class="progress-error-row" hidden></div>`;
-      container.appendChild(panel);
+      body.appendChild(panel);
     }
 
     const isDone = progress.type === "completed" || progress.status === "completed";
@@ -248,6 +286,10 @@ const UI = {
     const pct = isDone
       ? 100
       : Math.max(0, Math.min(100, Math.round(Number(progress.percent) || 0)));
+
+    card.dataset.state = isDone ? "completed" : isErr ? "failed" : "running";
+    const dismissBtn = card.querySelector(".task-dismiss-btn");
+    if (dismissBtn) dismissBtn.hidden = !(isDone || isErr);
 
     panel.querySelector(".progress-status").textContent = UI.statusText(
       progress.status,
@@ -282,8 +324,16 @@ const UI = {
   },
 
   /* ---------- 批量 / 多P 队列状态 ---------- */
-  renderBatchStatus(batch, containerId = "batch-status") {
-    const el = document.getElementById(containerId);
+  renderBatchStatus(batch, target = "batch-status", meta = null) {
+    let el;
+    let card = null;
+    if (target === "active-card" && batch.batch_id) {
+      card = UI.ensureActiveTaskCard("batch-" + batch.batch_id, meta || {});
+      if (!card) return;
+      el = card.querySelector(".active-task-body");
+    } else {
+      el = typeof target === "string" ? document.getElementById(target) : target;
+    }
     if (!el) return;
     el.hidden = false;
 
@@ -292,6 +342,13 @@ const UI = {
     const failed = batch.failed || 0;
     const done = completed + failed;
     const overallPct = total > 0 ? Math.round((done / total) * 100) : 0;
+    const finished = done >= total && total > 0;
+
+    if (card) {
+      card.dataset.state = finished ? (failed > 0 ? "failed" : "completed") : "running";
+      const dismissBtn = card.querySelector(".task-dismiss-btn");
+      if (dismissBtn) dismissBtn.hidden = !finished;
+    }
 
     const itemsHtml = (batch.tasks || [])
       .map((t) => {
@@ -313,7 +370,7 @@ const UI = {
             : "") +
           `<span class="pill pill-${UI.escapeHtml(status)}">${UI.escapeHtml(label)}</span>` +
           (status === "failed" && t.id
-            ? `<button type="button" class="btn btn-secondary btn-xs" data-retry-batch-task="${UI.escapeHtml(t.id)}">重试</button>`
+            ? `<button type="button" class="btn btn-secondary btn-xs" data-retry-batch-task="${UI.escapeHtml(t.id)}" data-batch-id="${UI.escapeHtml(batch.batch_id || "")}">重试</button>`
             : "") +
           `</div>` +
           (showPct
@@ -336,7 +393,7 @@ const UI = {
       `<span class="progress-pct">${overallPct}%</span>` +
       `</div>` +
       `<div class="progress-track"><div class="progress-fill${
-        done === total && total > 0 ? (failed > 0 ? " is-error" : " is-completed") : ""
+        finished ? (failed > 0 ? " is-error" : " is-completed") : ""
       }" style="width:${overallPct}%"></div></div>` +
       `<div class="queue-list">${itemsHtml}</div>`;
   },
