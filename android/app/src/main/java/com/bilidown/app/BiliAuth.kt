@@ -242,9 +242,15 @@ class BiliAuth(private val biliConfig: BiliConfig) {
     }
 
     fun getLoginStatus(): BiliLoginStatus {
+        val active = biliConfig.getActiveAccount()
         val saved = biliConfig.getCookies()
+        val activeUid = active?.uid ?: ""
         if (saved["SESSDATA"].isNullOrEmpty()) {
-            return BiliLoginStatus(logged_in = false, has_sessdata = false)
+            return BiliLoginStatus(
+                logged_in = false,
+                has_sessdata = false,
+                accounts = biliConfig.listAccountsPublic()
+            )
         }
 
         val cookieHeader = saved.entries.joinToString("; ") { "${it.key}=${it.value}" }
@@ -261,17 +267,46 @@ class BiliAuth(private val biliConfig: BiliConfig) {
                 .header("Cookie", cookieHeader)
                 .build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return BiliLoginStatus(logged_in = false, has_sessdata = true)
+                if (!resp.isSuccessful) {
+                    return BiliLoginStatus(
+                        logged_in = false,
+                        has_sessdata = true,
+                        uid = activeUid,
+                        uname = active?.uname ?: "",
+                        face = active?.face ?: "",
+                        mid = active?.mid ?: 0L,
+                        vip_label = active?.vip_label ?: "",
+                        accounts = biliConfig.listAccountsPublic()
+                    )
+                }
                 JSONObject(resp.body?.string() ?: "{}")
             }
         } catch (_: Exception) {
-            return BiliLoginStatus(logged_in = false, has_sessdata = true)
+            return BiliLoginStatus(
+                logged_in = false,
+                has_sessdata = true,
+                uid = activeUid,
+                uname = active?.uname ?: "",
+                face = active?.face ?: "",
+                mid = active?.mid ?: 0L,
+                vip_label = active?.vip_label ?: "",
+                accounts = biliConfig.listAccountsPublic()
+            )
         }
 
         val data = payload.optJSONObject("data")
         val isLogin = payload.optInt("code", -1) == 0 && (data?.optBoolean("isLogin", false) == true)
         if (!isLogin || data == null) {
-            return BiliLoginStatus(logged_in = false, has_sessdata = true, expired = true)
+            return BiliLoginStatus(
+                logged_in = false,
+                has_sessdata = true,
+                expired = true,
+                uid = activeUid,
+                uname = active?.uname ?: "",
+                face = active?.face ?: "",
+                mid = active?.mid ?: 0L,
+                accounts = biliConfig.listAccountsPublic()
+            )
         }
 
         val vipStatus = data.optInt("vipStatus", 0)
@@ -282,6 +317,17 @@ class BiliAuth(private val biliConfig: BiliConfig) {
 
         var face = data.optString("face", "")
         if (face.startsWith("http://")) face = "https://" + face.substring(7)
+        val uname = data.optString("uname", "")
+        val mid = data.optLong("mid", 0L)
+
+        biliConfig.updateActiveProfile(
+            mid = mid,
+            uname = uname,
+            face = face,
+            vipStatus = vipStatus,
+            vipType = vipType,
+            vipLabel = vipLabel
+        )
 
         var needRefresh = false
         val csrf = saved["bili_jct"] ?: ""
@@ -306,16 +352,29 @@ class BiliAuth(private val biliConfig: BiliConfig) {
             has_sessdata = true,
             expired = false,
             need_refresh = needRefresh,
-            uname = data.optString("uname", ""),
+            uid = if (mid > 0L) mid.toString() else activeUid,
+            uname = uname,
             face = face,
-            mid = data.optLong("mid", 0),
+            mid = mid,
             vip_status = vipStatus,
             vip_type = vipType,
-            vip_label = vipLabel
+            vip_label = vipLabel,
+            accounts = biliConfig.listAccountsPublic()
         )
     }
 
-    fun logout() {
+    fun switchAccount(uid: String): BiliLoginStatus? {
+        if (!biliConfig.switchAccount(uid)) return null
+        return getLoginStatus()
+    }
+
+    fun removeAccount(uid: String): BiliLoginStatus? {
+        if (!biliConfig.removeAccount(uid)) return null
+        return getLoginStatus()
+    }
+
+    fun logout(): BiliLoginStatus {
         biliConfig.clearAuth()
+        return getLoginStatus()
     }
 }

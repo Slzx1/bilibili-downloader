@@ -11,6 +11,8 @@ document.addEventListener("DOMContentLoaded", () => {
     qrTimer: null,
     qrKey: null,
     biliUser: null,
+    addingAccount: false,
+    themeMode: "auto",
     settings: { platforms: ["bilibili", "youtube"], can_open_folder: false, proxy: "", effective_proxy: "" },
     activeTab: "single",
     activeLib: "history",
@@ -63,6 +65,10 @@ document.addEventListener("DOMContentLoaded", () => {
   const profileStatus = document.getElementById("profile-status");
   const biliRescanBtn = document.getElementById("bili-rescan-btn");
   const biliLogoutBtn = document.getElementById("bili-logout-btn");
+  const biliAccountsList = document.getElementById("bili-accounts-list");
+  const biliAddAccountBtn = document.getElementById("bili-add-account-btn");
+  const qrBackRow = document.getElementById("qr-back-row");
+  const qrBackBtn = document.getElementById("qr-back-btn");
 
   const qrBox = document.getElementById("qr-box");
   const qrStatusText = document.getElementById("qr-status-text");
@@ -111,19 +117,94 @@ document.addEventListener("DOMContentLoaded", () => {
 
   window.addEventListener("resize", () => syncAllVisibleIndicators(true));
 
-  /* ---------- 主题切换 ---------- */
-  themeToggleBtn.addEventListener("click", () => {
-    const isDark = document.documentElement.getAttribute("data-theme") === "dark";
-    const next = isDark ? "light" : "dark";
-    if (next === "dark") {
+  /* ---------- 三态主题切换（跟随系统 / 浅色 / 深色） ---------- */
+  const THEME_MODES = ["auto", "light", "dark"];
+  const THEME_LABELS = {
+    auto: "主题：跟随系统",
+    light: "主题：浅色",
+    dark: "主题：深色",
+  };
+  const darkMediaQuery = window.matchMedia
+    ? window.matchMedia("(prefers-color-scheme: dark)")
+    : null;
+
+  function getSavedThemeMode() {
+    try {
+      const m = localStorage.getItem("vf_theme_mode");
+      if (THEME_MODES.includes(m)) return m;
+      const legacy = localStorage.getItem("vf_theme");
+      if (legacy === "light" || legacy === "dark") return legacy;
+    } catch (_) {}
+    return "auto";
+  }
+
+  function getSystemDark() {
+    try {
+      if (window.AndroidBridge && typeof window.AndroidBridge.isSystemDark === "function") {
+        return !!window.AndroidBridge.isSystemDark();
+      }
+    } catch (_) {}
+    return !!(darkMediaQuery && darkMediaQuery.matches);
+  }
+
+  function applyTheme(mode, overrideSystemDark = null) {
+    const safeMode = THEME_MODES.includes(mode) ? mode : "auto";
+    state.themeMode = safeMode;
+    const sysDark = overrideSystemDark !== null ? !!overrideSystemDark : getSystemDark();
+    const isDark = safeMode === "dark" || (safeMode === "auto" && sysDark);
+
+    document.documentElement.setAttribute("data-theme-mode", safeMode);
+    if (isDark) {
       document.documentElement.setAttribute("data-theme", "dark");
     } else {
       document.documentElement.removeAttribute("data-theme");
     }
+
+    const label = THEME_LABELS[safeMode];
+    themeToggleBtn.title = label;
+    themeToggleBtn.setAttribute("aria-label", label);
+
     try {
-      localStorage.setItem("vf_theme", next);
+      if (window.AndroidBridge && typeof window.AndroidBridge.onThemeChanged === "function") {
+        window.AndroidBridge.onThemeChanged(isDark);
+      }
     } catch (_) {}
+  }
+
+  state.themeMode = getSavedThemeMode();
+  applyTheme(state.themeMode);
+
+  themeToggleBtn.addEventListener("click", () => {
+    const idx = THEME_MODES.indexOf(state.themeMode);
+    const next = THEME_MODES[(idx + 1) % THEME_MODES.length];
+    try {
+      localStorage.setItem("vf_theme_mode", next);
+      localStorage.removeItem("vf_theme");
+    } catch (_) {}
+    applyTheme(next);
+    UI.showToast(THEME_LABELS[next], "info");
   });
+
+  // 监听桌面端浏览器系统深浅色切换
+  if (darkMediaQuery) {
+    const handleMediaChange = (e) => {
+      if (state.themeMode === "auto") {
+        applyTheme("auto", e.matches);
+      }
+    };
+    if (typeof darkMediaQuery.addEventListener === "function") {
+      darkMediaQuery.addEventListener("change", handleMediaChange);
+    } else if (typeof darkMediaQuery.addListener === "function") {
+      darkMediaQuery.addListener(handleMediaChange);
+    }
+  }
+
+  // 接收 Android 原生 onConfigurationChanged 实时推送
+  window.__onSystemThemeChange = (isDark) => {
+    if (state.themeMode === "auto") {
+      applyTheme("auto", !!isDark);
+    }
+  };
 
   /* ---------- 顶部主导航 ---------- */
   document.querySelectorAll(".nav-tab").forEach((btn) => {
@@ -743,10 +824,75 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  /* ---------- B站账号（扫码登录 + 登录态） ---------- */
+  /* ---------- B站账号（多账号管理 + 扫码登录） ---------- */
+  function renderSavedAccounts(accounts) {
+    if (!biliAccountsList) return;
+    biliAccountsList.innerHTML = "";
+    const list = Array.isArray(accounts) ? accounts : [];
+    for (const acc of list) {
+      const row = document.createElement("div");
+      row.className = "account-row" + (acc.active ? " is-active" : "");
+
+      const mainBtn = document.createElement("button");
+      mainBtn.type = "button";
+      mainBtn.className = "account-row-main";
+      mainBtn.dataset.switchUid = acc.uid;
+
+      if (acc.face) {
+        const img = document.createElement("img");
+        img.className = "account-row-avatar";
+        img.src = acc.face;
+        img.alt = "";
+        img.referrerPolicy = "no-referrer";
+        mainBtn.appendChild(img);
+      } else {
+        const fb = document.createElement("span");
+        fb.className = "account-row-fallback";
+        fb.textContent = ((acc.uname || "B").trim().charAt(0) || "B").toUpperCase();
+        mainBtn.appendChild(fb);
+      }
+
+      const info = document.createElement("div");
+      info.className = "account-row-info";
+
+      const nameEl = document.createElement("span");
+      nameEl.className = "account-row-name";
+      nameEl.textContent = acc.uname || (acc.mid ? `UID ${acc.mid}` : "B站账号");
+      info.appendChild(nameEl);
+
+      if (acc.vip_label) {
+        const vipEl = document.createElement("span");
+        vipEl.className = "pill pill-vip";
+        vipEl.textContent = acc.vip_label;
+        info.appendChild(vipEl);
+      }
+
+      if (acc.active) {
+        const activeTag = document.createElement("span");
+        activeTag.className = "account-row-active-tag";
+        activeTag.textContent = "当前";
+        info.appendChild(activeTag);
+      }
+
+      mainBtn.appendChild(info);
+      row.appendChild(mainBtn);
+
+      const rmBtn = document.createElement("button");
+      rmBtn.type = "button";
+      rmBtn.className = "btn btn-danger-ghost btn-xs account-row-remove";
+      rmBtn.dataset.removeUid = acc.uid;
+      rmBtn.textContent = "移除";
+      row.appendChild(rmBtn);
+
+      biliAccountsList.appendChild(row);
+    }
+  }
+
   function renderAccountState(status) {
     state.biliUser = status;
     const loggedIn = !!(status && status.logged_in);
+    const accounts = Array.isArray(status && status.accounts) ? status.accounts : [];
+    const hasAccounts = accounts.length > 0 || loggedIn;
 
     // 顶栏账号入口：已登录仅显示头像（避免长昵称挤占导航栏），完整昵称在弹窗内展示
     accountDot.className = "status-dot";
@@ -781,25 +927,39 @@ document.addEventListener("DOMContentLoaded", () => {
       accountLabel.textContent = "登录";
     }
 
-    // 弹窗内部状态
-    biliLoggedIn.hidden = !loggedIn;
-    biliLoggedOut.hidden = loggedIn;
+    if (!hasAccounts) {
+      state.addingAccount = false;
+    }
 
-    if (loggedIn) {
+    renderSavedAccounts(accounts);
+    if (qrBackRow) {
+      qrBackRow.hidden = !hasAccounts;
+    }
+
+    const showOverview = hasAccounts && !state.addingAccount;
+    biliLoggedIn.hidden = !showOverview;
+    biliLoggedOut.hidden = showOverview;
+
+    if (showOverview) {
       stopQrPolling();
-      profileAvatar.src = status.face || "";
-      profileAvatar.hidden = !status.face;
-      profileUname.textContent = status.uname || "B站用户";
-      if (status.vip_label) {
+      profileAvatar.src = (status && status.face) || "";
+      profileAvatar.hidden = !(status && status.face);
+      profileUname.textContent =
+        (status && status.uname) || (status && status.mid ? `UID ${status.mid}` : "B站用户");
+      if (status && status.vip_label) {
         profileVip.textContent = status.vip_label;
         profileVip.hidden = false;
       } else {
         profileVip.hidden = true;
       }
-      profileStatus.textContent = status.need_refresh
-        ? "登录态即将过期"
-        : "登录有效";
-      biliRescanBtn.hidden = !status.need_refresh;
+      if (loggedIn) {
+        profileStatus.textContent = status.need_refresh ? "登录态即将过期" : "登录有效";
+      } else if (status && status.expired) {
+        profileStatus.textContent = "登录已过期";
+      } else {
+        profileStatus.textContent = "离线状态";
+      }
+      biliRescanBtn.hidden = !(status && (status.need_refresh || status.expired));
     }
   }
 
@@ -818,8 +978,16 @@ document.addEventListener("DOMContentLoaded", () => {
     state.qrKey = null;
   }
 
-  async function startQrLogin() {
+  async function startQrLogin(asAddAccount = false) {
     stopQrPolling();
+    const hasAccounts =
+      state.biliUser &&
+      ((Array.isArray(state.biliUser.accounts) && state.biliUser.accounts.length > 0) ||
+        state.biliUser.logged_in);
+    state.addingAccount = !!asAddAccount && !!hasAccounts;
+    if (qrBackRow) {
+      qrBackRow.hidden = !hasAccounts;
+    }
     biliLoggedIn.hidden = true;
     biliLoggedOut.hidden = false;
     qrBox.innerHTML = '<div class="qr-placeholder">加载中…</div>';
@@ -851,6 +1019,7 @@ document.addEventListener("DOMContentLoaded", () => {
             qrStatusText.textContent = "二维码已过期";
           } else if (res.status === "confirmed") {
             stopQrPolling();
+            state.addingAccount = false;
             UI.showToast("登录成功", "success");
             if (res.user) renderAccountState(res.user);
             else await loadBiliStatus();
@@ -868,15 +1037,82 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  qrRefreshBtn.addEventListener("click", startQrLogin);
-  biliRescanBtn.addEventListener("click", startQrLogin);
+  qrRefreshBtn.addEventListener("click", () => startQrLogin(state.addingAccount));
+  biliRescanBtn.addEventListener("click", () => startQrLogin(true));
+  if (biliAddAccountBtn) {
+    biliAddAccountBtn.addEventListener("click", () => startQrLogin(true));
+  }
+  if (qrBackBtn) {
+    qrBackBtn.addEventListener("click", () => {
+      state.addingAccount = false;
+      stopQrPolling();
+      if (state.biliUser) renderAccountState(state.biliUser);
+    });
+  }
+
+  if (biliAccountsList) {
+    biliAccountsList.addEventListener("click", async (e) => {
+      const rmBtn = e.target.closest("[data-remove-uid]");
+      if (rmBtn) {
+        const uid = rmBtn.dataset.removeUid;
+        confirmInline(rmBtn, "确认移除", async () => {
+          try {
+            const status = await API.removeBiliAccount(uid);
+            state.addingAccount = false;
+            renderAccountState(status);
+            UI.showToast("已移除账号", "success");
+            const remaining = Array.isArray(status && status.accounts) ? status.accounts.length : 0;
+            if (remaining === 0 && !modal.hidden) {
+              startQrLogin(false);
+            }
+          } catch (err) {
+            UI.showToast(cleanError(err.message), "error");
+          }
+        });
+        return;
+      }
+
+      const switchBtn = e.target.closest("[data-switch-uid]");
+      if (switchBtn) {
+        const uid = switchBtn.dataset.switchUid;
+        if (state.biliUser && state.biliUser.uid === uid && state.biliUser.logged_in) {
+          return;
+        }
+        switchBtn.disabled = true;
+        try {
+          const status = await API.switchBiliAccount(uid);
+          state.addingAccount = false;
+          renderAccountState(status);
+          UI.showToast(
+            status && status.uname ? `已切换至 ${status.uname}` : "已切换账号",
+            "success"
+          );
+        } catch (err) {
+          UI.showToast(cleanError(err.message), "error");
+        } finally {
+          switchBtn.disabled = false;
+        }
+      }
+    });
+  }
 
   biliLogoutBtn.addEventListener("click", async () => {
     try {
-      await API.logoutBili();
-      UI.showToast("已退出登录", "success");
-      await loadBiliStatus();
-      startQrLogin();
+      const status = await API.logoutBili();
+      state.addingAccount = false;
+      UI.showToast("已退出当前账号", "success");
+      if (status && typeof status.logged_in === "boolean") {
+        renderAccountState(status);
+      } else {
+        await loadBiliStatus();
+      }
+      const remaining =
+        state.biliUser && Array.isArray(state.biliUser.accounts)
+          ? state.biliUser.accounts.length
+          : 0;
+      if (remaining === 0) {
+        startQrLogin(false);
+      }
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
     }
@@ -888,6 +1124,7 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       await API.saveBiliConfig(val);
       biliSessdataInput.value = "";
+      state.addingAccount = false;
       UI.showToast(val ? "已保存" : "已清除", "success");
       await loadBiliStatus();
     } catch (e) {
@@ -946,12 +1183,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
   /* ---------- 弹窗控制 ---------- */
   function openModal(tab = "account") {
+    state.addingAccount = false;
     modal.hidden = false;
+    if (state.biliUser) renderAccountState(state.biliUser);
     switchModalTab(tab, true);
   }
 
   function closeModal() {
     modal.hidden = true;
+    state.addingAccount = false;
     stopQrPolling();
   }
 
@@ -966,8 +1206,12 @@ document.addEventListener("DOMContentLoaded", () => {
     requestAnimationFrame(() => syncTabIndicator(modalSegmentedEl, instant));
 
     if (isAccount) {
-      if (!state.biliUser || !state.biliUser.logged_in) {
-        startQrLogin();
+      const hasAccounts =
+        state.biliUser &&
+        ((Array.isArray(state.biliUser.accounts) && state.biliUser.accounts.length > 0) ||
+          state.biliUser.logged_in);
+      if (!hasAccounts) {
+        startQrLogin(false);
       }
     } else {
       stopQrPolling();
@@ -1029,6 +1273,11 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   /* ---------- 初始化 ---------- */
+  if (window.AndroidBridge) {
+    document.title = "BV Loader";
+    const brandEl = document.querySelector(".brand-name");
+    if (brandEl) brandEl.textContent = "BV Loader";
+  }
   syncUrlFieldUI();
   requestAnimationFrame(() => syncTabIndicator(navTabsEl, true));
   loadSettings();

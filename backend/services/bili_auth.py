@@ -219,20 +219,24 @@ def poll_qrcode(qrcode_key: str) -> dict:
 
 
 def get_login_status() -> dict:
-    """校验当前本地凭据的登录状态、昵称、头像、大会员等级与刷新提示。"""
+    """校验当前活跃账号登录状态，同步昵称/头像并返回全部已保存账号列表。"""
+    active = bili_config.get_active_account()
     cookies = bili_config.get_cookies()
+    active_uid = str(active.get("uid", "")) if active else ""
     if not cookies.get("SESSDATA"):
         return {
             "logged_in": False,
             "has_sessdata": False,
             "expired": False,
             "need_refresh": False,
+            "uid": "",
             "uname": "",
             "face": "",
             "mid": 0,
             "vip_status": 0,
             "vip_type": 0,
             "vip_label": "",
+            "accounts": bili_config.list_accounts_public(),
         }
 
     sess = requests.Session()
@@ -248,19 +252,20 @@ def get_login_status() -> dict:
         r.raise_for_status()
         payload = r.json()
     except (requests.RequestException, ValueError):
-        # 网络异常时不误判为过期，保留 has_sessdata 标记
         return {
             "logged_in": False,
             "has_sessdata": True,
             "expired": False,
             "need_refresh": False,
             "network_error": True,
-            "uname": "",
-            "face": "",
-            "mid": 0,
-            "vip_status": 0,
-            "vip_type": 0,
-            "vip_label": "",
+            "uid": active_uid,
+            "uname": str((active or {}).get("uname") or ""),
+            "face": str((active or {}).get("face") or ""),
+            "mid": int((active or {}).get("mid") or 0),
+            "vip_status": int((active or {}).get("vip_status") or 0),
+            "vip_type": int((active or {}).get("vip_type") or 0),
+            "vip_label": str((active or {}).get("vip_label") or ""),
+            "accounts": bili_config.list_accounts_public(),
         }
 
     data = payload.get("data") or {}
@@ -271,12 +276,14 @@ def get_login_status() -> dict:
             "has_sessdata": True,
             "expired": True,
             "need_refresh": False,
-            "uname": "",
-            "face": "",
-            "mid": 0,
+            "uid": active_uid,
+            "uname": str((active or {}).get("uname") or ""),
+            "face": str((active or {}).get("face") or ""),
+            "mid": int((active or {}).get("mid") or 0),
             "vip_status": 0,
             "vip_type": 0,
             "vip_label": "",
+            "accounts": bili_config.list_accounts_public(),
         }
 
     vip_status = int(data.get("vipStatus") or 0)
@@ -288,8 +295,19 @@ def get_login_status() -> dict:
     face = str(data.get("face") or "")
     if face.startswith("http://"):
         face = "https://" + face[7:]
+    uname = str(data.get("uname") or "")
+    mid = int(data.get("mid") or 0)
 
-    # 检查 Cookie 是否接近需要刷新（仅在有 bili_jct 时检查）
+    # 回写昵称、头像、大会员与真实 mid，便于多账号列表即时展示
+    bili_config.update_active_profile(
+        mid=mid,
+        uname=uname,
+        face=face,
+        vip_status=vip_status,
+        vip_type=vip_type,
+        vip_label=vip_label,
+    )
+
     need_refresh = False
     bili_jct = cookies.get("bili_jct", "")
     if bili_jct:
@@ -306,15 +324,30 @@ def get_login_status() -> dict:
         "has_sessdata": True,
         "expired": False,
         "need_refresh": need_refresh,
-        "uname": str(data.get("uname") or ""),
+        "uid": str(mid) if mid > 0 else active_uid,
+        "uname": uname,
         "face": face,
-        "mid": int(data.get("mid") or 0),
+        "mid": mid,
         "vip_status": vip_status,
         "vip_type": vip_type,
         "vip_label": vip_label,
+        "accounts": bili_config.list_accounts_public(),
     }
 
 
-def logout() -> None:
-    """清除本地 B站登录凭据。"""
+def switch_account(uid: str) -> dict | None:
+    if not bili_config.switch_account(uid):
+        return None
+    return get_login_status()
+
+
+def remove_account(uid: str) -> dict | None:
+    if not bili_config.remove_account(uid):
+        return None
+    return get_login_status()
+
+
+def logout() -> dict:
+    """退出当前活跃账号并返回切换后的状态。"""
     bili_config.clear_auth()
+    return get_login_status()

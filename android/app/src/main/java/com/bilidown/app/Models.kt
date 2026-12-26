@@ -119,17 +119,45 @@ data class QrGenerateResult(
 )
 
 @Serializable
+data class StoredBiliAccount(
+    val uid: String,
+    val mid: Long = 0,
+    val uname: String = "",
+    val face: String = "",
+    val vip_status: Int = 0,
+    val vip_type: Int = 0,
+    val vip_label: String = "",
+    val sessdata: String = "",
+    val bili_jct: String = "",
+    val dedeuserid: String = "",
+    val dedeuserid_ckmd5: String = "",
+    val refresh_token: String = ""
+)
+
+@Serializable
+data class BiliAccountSummary(
+    val uid: String,
+    val mid: Long = 0,
+    val uname: String = "",
+    val face: String = "",
+    val vip_label: String = "",
+    val active: Boolean = false
+)
+
+@Serializable
 data class BiliLoginStatus(
     val logged_in: Boolean = false,
     val has_sessdata: Boolean = false,
     val expired: Boolean = false,
     val need_refresh: Boolean = false,
+    val uid: String = "",
     val uname: String = "",
     val face: String = "",
     val mid: Long = 0,
     val vip_status: Int = 0,
     val vip_type: Int = 0,
-    val vip_label: String = ""
+    val vip_label: String = "",
+    val accounts: List<BiliAccountSummary> = emptyList()
 )
 
 @Serializable

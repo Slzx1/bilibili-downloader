@@ -43,6 +43,12 @@ class BiliConfigRequest(BaseModel):
     sessdata: str
 
 
+class SwitchAccountRequest(BaseModel):
+    """切换 B站活跃账号请求。"""
+
+    uid: str
+
+
 class SettingsRequest(BaseModel):
     """应用设置更新请求（动态代理、免责声明永久关闭等）。"""
 

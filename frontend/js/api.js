@@ -121,6 +121,19 @@ const API = {
     return this._request("/api/bili/logout", { method: "POST" });
   },
 
+  switchBiliAccount(uid) {
+    return this._request("/api/bili/accounts/switch", {
+      method: "POST",
+      body: { uid },
+    });
+  },
+
+  removeBiliAccount(uid) {
+    return this._request("/api/bili/accounts/" + encodeURIComponent(uid), {
+      method: "DELETE",
+    });
+  },
+
   saveBiliConfig(sessdata) {
     return this._request("/api/bili/config", {
       method: "POST",

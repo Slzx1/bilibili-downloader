@@ -2,15 +2,29 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="description" content="VideoFetcher - 简洁高效的哔哩哔哩与 YouTube 视频、分P及音频下载工具" />
   <title>VideoFetcher</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M16 7v12m0 0l-4.5-4.5M16 19l4.5-4.5M9 23h14' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <script>
     (function () {
       try {
-        var saved = localStorage.getItem("vf_theme");
-        var dark = saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var mode = localStorage.getItem("vf_theme_mode");
+        if (!mode) {
+          var legacy = localStorage.getItem("vf_theme");
+          if (legacy === "light" || legacy === "dark") {
+            mode = legacy;
+            localStorage.setItem("vf_theme_mode", mode);
+          } else {
+            mode = "auto";
+          }
+        }
+        if (mode !== "auto" && mode !== "light" && mode !== "dark") mode = "auto";
+        document.documentElement.setAttribute("data-theme-mode", mode);
+        var sysDark = (window.AndroidBridge && typeof window.AndroidBridge.isSystemDark === "function")
+          ? !!window.AndroidBridge.isSystemDark()
+          : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var dark = mode === "dark" || (mode === "auto" && sysDark);
         if (dark) document.documentElement.setAttribute("data-theme", "dark");
       } catch (_) {}
     })();
@@ -49,7 +63,11 @@
             </svg>
           </button>
 
-          <button id="theme-toggle-btn" class="icon-btn" type="button" title="切换主题" aria-label="切换主题">
+          <button id="theme-toggle-btn" class="icon-btn" type="button" title="主题：跟随系统" aria-label="主题：跟随系统">
+            <svg class="icon-auto" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"/>
+              <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/>
+            </svg>
             <svg class="icon-sun" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="4"/>
               <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
@@ -201,7 +219,7 @@
 
       <!-- Tab: B站账号 -->
       <div id="modal-pane-account" class="modal-body">
-        <!-- 已登录态 -->
+        <!-- 已登录 / 已有保存账号态 -->
         <div id="bili-logged-in" class="account-profile" hidden>
           <div class="profile-row">
             <img id="profile-avatar" class="profile-avatar" alt="" referrerpolicy="no-referrer" />
@@ -215,12 +233,23 @@
           </div>
           <div class="profile-actions">
             <button id="bili-rescan-btn" class="btn btn-secondary btn-sm" type="button" hidden>刷新登录</button>
-            <button id="bili-logout-btn" class="btn btn-danger-ghost btn-sm" type="button">退出登录</button>
+            <button id="bili-logout-btn" class="btn btn-danger-ghost btn-sm" type="button">退出当前</button>
+          </div>
+
+          <div id="bili-accounts-section" class="accounts-section">
+            <div class="accounts-head">
+              <span class="block-label">账号列表</span>
+              <button id="bili-add-account-btn" class="btn btn-ghost btn-xs" type="button">+ 添加账号</button>
+            </div>
+            <div id="bili-accounts-list" class="accounts-list"></div>
           </div>
         </div>
 
-        <!-- 未登录态：扫码登录 -->
+        <!-- 扫码登录 / 添加账号 -->
         <div id="bili-logged-out" class="qr-panel">
+          <div id="qr-back-row" class="qr-back-row" hidden>
+            <button id="qr-back-btn" class="btn btn-ghost btn-xs" type="button">← 返回账号列表</button>
+          </div>
           <div id="qr-box" class="qr-box">
             <div class="qr-placeholder">加载中…</div>
           </div>

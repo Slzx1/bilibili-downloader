@@ -20,6 +20,8 @@ from ..services.bili_auth import (
     get_login_status,
     logout as bili_logout,
     poll_qrcode,
+    remove_account as remove_bili_account,
+    switch_account as switch_bili_account,
 )
 from ..services.bili_config import bili_config
 from ..services.history import history_manager
@@ -34,6 +36,7 @@ from .schemas import (
     DownloadRequest,
     ParseRequest,
     SettingsRequest,
+    SwitchAccountRequest,
 )
 
 router = APIRouter(prefix="/api")
@@ -192,9 +195,26 @@ def bili_status():
 
 @router.post("/bili/logout")
 def bili_logout_endpoint():
-    """退出 B站登录，清除本地凭据。"""
-    bili_logout()
-    return {"ok": True}
+    """退出当前 B站活跃账号，若有其他已保存账号则自动切换。"""
+    return bili_logout()
+
+
+@router.post("/bili/accounts/switch")
+def bili_switch_account(req: SwitchAccountRequest):
+    """切换当前活跃 B站账号。"""
+    status = switch_bili_account(req.uid)
+    if status is None:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    return status
+
+
+@router.delete("/bili/accounts/{uid}")
+def bili_remove_account(uid: str):
+    """删除指定已保存的 B站账号。"""
+    status = remove_bili_account(uid)
+    if status is None:
+        raise HTTPException(status_code=404, detail="账号不存在")
+    return status
 
 
 @router.get("/bili/config")

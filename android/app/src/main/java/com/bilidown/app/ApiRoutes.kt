@@ -53,6 +53,9 @@ private data class BatchDeleteRequest(val ids: List<String> = emptyList())
 private data class BiliConfigRequest(val sessdata: String = "")
 
 @Serializable
+private data class SwitchAccountRequest(val uid: String = "")
+
+@Serializable
 private data class SettingsRequest(
     val proxy: String? = null,
     val disclaimer_dismissed: Boolean? = null
@@ -300,8 +303,27 @@ fun Application.configureRoutes(
             }
 
             post("/bili/logout") {
-                biliAuth.logout()
-                call.respond(mapOf("ok" to true))
+                call.respond(biliAuth.logout())
+            }
+
+            post("/bili/accounts/switch") {
+                val req = call.receive<SwitchAccountRequest>()
+                val status = biliAuth.switchAccount(req.uid)
+                if (status == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("detail" to "账号不存在"))
+                    return@post
+                }
+                call.respond(status)
+            }
+
+            delete("/bili/accounts/{uid}") {
+                val uid = call.parameters["uid"] ?: ""
+                val status = biliAuth.removeAccount(uid)
+                if (status == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("detail" to "账号不存在"))
+                    return@delete
+                }
+                call.respond(status)
             }
 
             // 兼容手动 SESSDATA 接口
