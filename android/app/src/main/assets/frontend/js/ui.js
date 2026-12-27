@@ -476,20 +476,72 @@ const UI = {
       .join("");
   },
 
-  /* ---------- Toast ---------- */
+  /* ---------- Toast（单岛灵动胶囊：普通 1.5s / 错误 2.8s） ---------- */
+  _toastHideTimer: null,
+  _toastRemoveTimer: null,
+
   showToast(message, type = "info") {
     const container = document.getElementById("toast-container");
     if (!container) return;
-    const toast = document.createElement("div");
-    toast.className = "toast toast-" + type;
-    toast.innerHTML =
-      `<span class="toast-dot"></span><span>${UI.escapeHtml(message)}</span>`;
-    container.appendChild(toast);
-    requestAnimationFrame(() => toast.classList.add("show"));
-    const duration = type === "error" ? 6000 : 2800;
-    setTimeout(() => {
-      toast.classList.remove("show");
-      setTimeout(() => toast.remove(), 220);
+
+    const topbar = document.querySelector(".topbar");
+    if (topbar) {
+      const h = Math.ceil(topbar.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty("--topbar-h", h + "px");
+    }
+
+    if (UI._toastHideTimer) {
+      clearTimeout(UI._toastHideTimer);
+      UI._toastHideTimer = null;
+    }
+    if (UI._toastRemoveTimer) {
+      clearTimeout(UI._toastRemoveTimer);
+      UI._toastRemoveTimer = null;
+    }
+
+    const dismiss = (el) => {
+      if (!el || !el.isConnected) return;
+      el.classList.remove("show", "is-morphing");
+      UI._toastRemoveTimer = setTimeout(() => {
+        if (el.isConnected) el.remove();
+        UI._toastRemoveTimer = null;
+      }, 250);
+    };
+
+    let toast = container.querySelector(".toast");
+    if (toast) {
+      const wasShowing = toast.classList.contains("show");
+      // 单岛平滑替换：复用当前胶囊并轻弹变形，不堆叠
+      toast.className = "toast toast-" + type + " show";
+      const textEl = toast.querySelector(".toast-text");
+      if (textEl) textEl.textContent = String(message == null ? "" : message);
+      else toast.innerHTML = `<span class="toast-dot"></span><span class="toast-text">${UI.escapeHtml(message)}</span>`;
+      if (wasShowing) {
+        void toast.offsetWidth;
+        toast.classList.add("is-morphing");
+      }
+    } else {
+      toast = document.createElement("div");
+      toast.className = "toast toast-" + type;
+      toast.innerHTML =
+        `<span class="toast-dot"></span><span class="toast-text">${UI.escapeHtml(message)}</span>`;
+      toast.addEventListener("click", () => {
+        if (UI._toastHideTimer) {
+          clearTimeout(UI._toastHideTimer);
+          UI._toastHideTimer = null;
+        }
+        dismiss(toast);
+      });
+      container.appendChild(toast);
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => toast.classList.add("show"));
+      });
+    }
+
+    const duration = type === "error" ? 2800 : 1500;
+    UI._toastHideTimer = setTimeout(() => {
+      UI._toastHideTimer = null;
+      dismiss(toast);
     }, duration);
   },
 };

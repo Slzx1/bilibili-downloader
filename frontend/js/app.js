@@ -1278,6 +1278,16 @@ document.addEventListener("DOMContentLoaded", () => {
     const brandEl = document.querySelector(".brand-name");
     if (brandEl) brandEl.textContent = "BV Loader";
   }
+  const topbarEl = document.querySelector(".topbar");
+  const syncTopbarHeight = () => {
+    if (!topbarEl) return;
+    const h = Math.ceil(topbarEl.getBoundingClientRect().height);
+    if (h > 0) document.documentElement.style.setProperty("--topbar-h", h + "px");
+  };
+  syncTopbarHeight();
+  if (topbarEl && typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(syncTopbarHeight).observe(topbarEl);
+  }
   syncUrlFieldUI();
   requestAnimationFrame(() => syncTabIndicator(navTabsEl, true));
   loadSettings();
