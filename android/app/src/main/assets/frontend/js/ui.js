@@ -69,12 +69,14 @@ const UI = {
   statusText(status, type) {
     if (type === "completed") return "已完成";
     if (type === "error") return "失败";
+    if (type === "cancelled") return "已取消";
     const map = {
       pending: "等待中",
       downloading: "下载中",
       merging: "处理中",
       completed: "已完成",
       failed: "失败",
+      cancelled: "已取消",
     };
     return map[status] || "处理中";
   },
@@ -256,7 +258,7 @@ const UI = {
     }
   },
 
-  /* ---------- 单任务进度（原地更新，平滑动画） ---------- */
+  /* ---------- 单任务进度（原地更新，支持取消与断点续传） ---------- */
   renderProgress(task_id, progress, meta = {}) {
     const card = UI.ensureActiveTaskCard("task-" + task_id, meta);
     if (!card) return;
@@ -274,6 +276,7 @@ const UI = {
         `<span class="progress-speed"></span>` +
         `<span class="progress-eta"></span>` +
         `<span class="progress-pct">0%</span>` +
+        `<button type="button" class="btn btn-danger-ghost btn-xs progress-cancel-btn" data-cancel-task="${UI.escapeHtml(task_id)}">取消</button>` +
         `</div>` +
         `</div>` +
         `<div class="progress-track"><div class="progress-fill"></div></div>` +
@@ -283,13 +286,24 @@ const UI = {
 
     const isDone = progress.type === "completed" || progress.status === "completed";
     const isErr = progress.type === "error" || progress.status === "failed";
+    const isCancelled = progress.type === "cancelled" || progress.status === "cancelled";
+    const isRunning = !(isDone || isErr || isCancelled);
     const pct = isDone
       ? 100
       : Math.max(0, Math.min(100, Math.round(Number(progress.percent) || 0)));
 
-    card.dataset.state = isDone ? "completed" : isErr ? "failed" : "running";
+    card.dataset.state = isDone
+      ? "completed"
+      : isErr
+        ? "failed"
+        : isCancelled
+          ? "cancelled"
+          : "running";
     const dismissBtn = card.querySelector(".task-dismiss-btn");
-    if (dismissBtn) dismissBtn.hidden = !(isDone || isErr);
+    if (dismissBtn) dismissBtn.hidden = isRunning;
+
+    const cancelTopBtn = panel.querySelector(".progress-cancel-btn");
+    if (cancelTopBtn) cancelTopBtn.hidden = !isRunning;
 
     panel.querySelector(".progress-status").textContent = UI.statusText(
       progress.status,
@@ -298,11 +312,11 @@ const UI = {
     panel.querySelector(".progress-pct").textContent = pct + "%";
 
     const speedEl = panel.querySelector(".progress-speed");
-    speedEl.textContent = progress.speed ? String(progress.speed) : "";
+    speedEl.textContent = isRunning && progress.speed ? String(progress.speed) : "";
     speedEl.hidden = !speedEl.textContent;
 
     const etaEl = panel.querySelector(".progress-eta");
-    const etaStr = UI.formatEta(progress.eta);
+    const etaStr = isRunning ? UI.formatEta(progress.eta) : "";
     etaEl.textContent = etaStr ? "剩余 " + etaStr : "";
     etaEl.hidden = !etaStr;
 
@@ -310,13 +324,25 @@ const UI = {
     fill.style.width = pct + "%";
     fill.classList.toggle("is-completed", isDone);
     fill.classList.toggle("is-error", isErr);
+    fill.classList.toggle("is-cancelled", isCancelled);
 
     const errRow = panel.querySelector(".progress-error-row");
+    errRow.classList.toggle("is-cancelled", isCancelled);
     if (isErr) {
       errRow.hidden = false;
       errRow.innerHTML =
-        `<span>${UI.escapeHtml(progress.error || "下载失败")}</span>` +
-        `<button type="button" class="btn btn-secondary btn-xs" data-retry-task="${UI.escapeHtml(task_id)}">重试</button>`;
+        `<span class="progress-error-text">${UI.escapeHtml(progress.error || "下载失败")}</span>` +
+        `<div class="progress-row-actions">` +
+        `<button type="button" class="btn btn-secondary btn-xs" data-retry-task="${UI.escapeHtml(task_id)}">断点续传</button>` +
+        `<button type="button" class="btn btn-danger-ghost btn-xs" data-cancel-task="${UI.escapeHtml(task_id)}">取消</button>` +
+        `</div>`;
+    } else if (isCancelled) {
+      errRow.hidden = false;
+      errRow.innerHTML =
+        `<span class="progress-error-text">已取消并清理缓存</span>` +
+        `<div class="progress-row-actions">` +
+        `<button type="button" class="btn btn-secondary btn-xs" data-retry-task="${UI.escapeHtml(task_id)}">重新下载</button>` +
+        `</div>`;
     } else {
       errRow.hidden = true;
       errRow.innerHTML = "";
@@ -340,12 +366,21 @@ const UI = {
     const total = batch.total || 0;
     const completed = batch.completed || 0;
     const failed = batch.failed || 0;
-    const done = completed + failed;
+    const cancelled = batch.cancelled || 0;
+    const done = completed + failed + cancelled;
+    const activeCount = Math.max(0, total - done);
     const overallPct = total > 0 ? Math.round((done / total) * 100) : 0;
     const finished = done >= total && total > 0;
+    const batchIdEsc = UI.escapeHtml(batch.batch_id || "");
 
     if (card) {
-      card.dataset.state = finished ? (failed > 0 ? "failed" : "completed") : "running";
+      card.dataset.state = finished
+        ? failed > 0
+          ? "failed"
+          : completed > 0
+            ? "completed"
+            : "cancelled"
+        : "running";
       const dismissBtn = card.querySelector(".task-dismiss-btn");
       if (dismissBtn) dismissBtn.hidden = !finished;
     }
@@ -361,6 +396,22 @@ const UI = {
         const title = t.title || t.url || "";
         const label = UI.statusText(status);
         const showPct = status === "downloading" || status === "merging";
+        const isRunning = status === "pending" || status === "downloading" || status === "merging";
+        const tidEsc = UI.escapeHtml(t.id || "");
+
+        let actionsHtml = "";
+        if (t.id) {
+          if (isRunning) {
+            actionsHtml = `<button type="button" class="btn btn-danger-ghost btn-xs" data-cancel-batch-task="${tidEsc}" data-batch-id="${batchIdEsc}">取消</button>`;
+          } else if (status === "failed") {
+            actionsHtml =
+              `<button type="button" class="btn btn-secondary btn-xs" data-retry-batch-task="${tidEsc}" data-batch-id="${batchIdEsc}">续传</button>` +
+              `<button type="button" class="btn btn-danger-ghost btn-xs" data-cancel-batch-task="${tidEsc}" data-batch-id="${batchIdEsc}">取消</button>`;
+          } else if (status === "cancelled") {
+            actionsHtml = `<button type="button" class="btn btn-secondary btn-xs" data-retry-batch-task="${tidEsc}" data-batch-id="${batchIdEsc}">重下</button>`;
+          }
+        }
+
         return (
           `<div class="queue-item">` +
           `<div class="queue-item-top">` +
@@ -369,9 +420,7 @@ const UI = {
             ? `<span class="queue-meta">${pct}%${speed ? " · " + UI.escapeHtml(speed) : ""}</span>`
             : "") +
           `<span class="pill pill-${UI.escapeHtml(status)}">${UI.escapeHtml(label)}</span>` +
-          (status === "failed" && t.id
-            ? `<button type="button" class="btn btn-secondary btn-xs" data-retry-batch-task="${UI.escapeHtml(t.id)}" data-batch-id="${UI.escapeHtml(batch.batch_id || "")}">重试</button>`
-            : "") +
+          actionsHtml +
           `</div>` +
           (showPct
             ? `<div class="progress-track"><div class="progress-fill" style="width:${pct}%"></div></div>`
@@ -384,17 +433,29 @@ const UI = {
       })
       .join("");
 
+    const barStateCls = finished
+      ? failed > 0
+        ? " is-error"
+        : completed > 0
+          ? " is-completed"
+          : " is-cancelled"
+      : "";
+
     el.innerHTML =
       `<div class="batch-head">` +
       `<div class="batch-counts">` +
       `<span>完成 <b class="count-ok">${completed}</b> / ${total}</span>` +
       (failed > 0 ? `<span>失败 <b class="count-err">${failed}</b></span>` : "") +
+      (cancelled > 0 ? `<span>取消 <b class="count-muted">${cancelled}</b></span>` : "") +
       `</div>` +
+      `<div class="batch-head-right">` +
       `<span class="progress-pct">${overallPct}%</span>` +
+      (activeCount > 0 && batch.batch_id
+        ? `<button type="button" class="btn btn-danger-ghost btn-xs" data-cancel-batch="${batchIdEsc}">全部取消</button>`
+        : "") +
       `</div>` +
-      `<div class="progress-track"><div class="progress-fill${
-        finished ? (failed > 0 ? " is-error" : " is-completed") : ""
-      }" style="width:${overallPct}%"></div></div>` +
+      `</div>` +
+      `<div class="progress-track"><div class="progress-fill${barStateCls}" style="width:${overallPct}%"></div></div>` +
       `<div class="queue-list">${itemsHtml}</div>`;
   },
 

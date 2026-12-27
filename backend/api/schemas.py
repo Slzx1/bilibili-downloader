@@ -22,13 +22,14 @@ class DownloadRequest(BaseModel):
 
 
 class BatchRequest(BaseModel):
-    """批量下载请求：支持多 URL 列表，或单视频的多个分P（pages）。"""
+    """批量下载请求：支持多 URL 列表、自动展开 B站多P，或单视频的多个分P（pages）。"""
 
     urls: list[str] = []
     format_id: str | None = None
     download_subtitles: bool = False
     audio_only: bool = False
     pages: list[int] | None = None
+    expand_pages: bool = True
 
 
 class BatchDeleteRequest(BaseModel):

@@ -209,5 +209,6 @@ data class BatchStatusResponse(
     val total: Int,
     val completed: Int,
     val failed: Int,
+    val cancelled: Int = 0,
     val tasks: List<TaskStatus>
 )

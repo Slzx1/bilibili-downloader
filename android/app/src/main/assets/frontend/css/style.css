@@ -988,6 +988,10 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   background: var(--error);
 }
 
+.progress-fill.is-cancelled {
+  background: var(--ink-muted);
+}
+
 .progress-error-row {
   margin-top: 10px;
   display: flex;
@@ -996,6 +1000,23 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   gap: 10px;
   font-size: 12.5px;
   color: var(--error);
+}
+
+.progress-error-row.is-cancelled {
+  color: var(--ink-muted);
+}
+
+.progress-error-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.progress-row-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 /* ---------- Batch Queue ---------- */
@@ -1014,10 +1035,18 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   font-size: 13px;
 }
 
+.batch-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .batch-counts {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px;
   color: var(--ink-secondary);
   font-variant-numeric: tabular-nums;
 }
@@ -1029,6 +1058,12 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 
 .count-ok { color: var(--success) !important; }
 .count-err { color: var(--error) !important; }
+.count-muted { color: var(--ink-muted) !important; }
+
+.pill-cancelled {
+  background: var(--bg-hover);
+  color: var(--ink-muted);
+}
 
 .queue-list {
   margin-top: 12px;

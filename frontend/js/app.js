@@ -416,19 +416,30 @@ document.addEventListener("DOMContentLoaded", () => {
     if (a) a.disabled = disabled;
   }
 
+  const batchExpandPages = document.getElementById("batch-expand-pages");
+
   function syncClearDoneBtn() {
     if (!clearDoneTasksBtn || !activeTasksList) return;
     const hasDone = !!activeTasksList.querySelector(
-      '.active-task-card[data-state="completed"], .active-task-card[data-state="failed"]'
+      '.active-task-card[data-state="completed"], .active-task-card[data-state="cancelled"]'
     );
     clearDoneTasksBtn.hidden = !hasDone;
   }
 
   function dismissActiveCard(cardId) {
     const entry = state.activeTasks.get(cardId);
+    const card = activeTasksList
+      ? activeTasksList.querySelector('.active-task-card[data-card-id="' + cardId + '"]')
+      : null;
+    const wasFailed = card && card.dataset.state === "failed";
     if (entry) {
       if (entry.es) entry.es.close();
       if (entry.timer) clearInterval(entry.timer);
+      // 移除失败卡片时一并清理保留的断点分片缓存，避免占用磁盘空间
+      if (wasFailed) {
+        if (entry.kind === "single") API.cancelTask(entry.id).catch(() => {});
+        else if (entry.kind === "batch") API.cancelBatch(entry.id).catch(() => {});
+      }
       state.activeTasks.delete(cardId);
     }
     UI.removeActiveTaskCard(cardId);
@@ -438,7 +449,9 @@ document.addEventListener("DOMContentLoaded", () => {
   if (clearDoneTasksBtn) {
     clearDoneTasksBtn.addEventListener("click", () => {
       activeTasksList
-        .querySelectorAll('.active-task-card[data-state="completed"]')
+        .querySelectorAll(
+          '.active-task-card[data-state="completed"], .active-task-card[data-state="cancelled"]'
+        )
         .forEach((card) => dismissActiveCard(card.dataset.cardId));
     });
   }
@@ -450,9 +463,25 @@ document.addEventListener("DOMContentLoaded", () => {
         dismissActiveCard(dismissBtn.dataset.dismissCard);
         return;
       }
+      const cancelSingle = e.target.closest("[data-cancel-task]");
+      if (cancelSingle) {
+        handleCancelSingleTask(cancelSingle.dataset.cancelTask);
+        return;
+      }
       const retrySingle = e.target.closest("[data-retry-task]");
       if (retrySingle) {
         handleRetrySingleTask(retrySingle.dataset.retryTask);
+        return;
+      }
+      const cancelBatchBtn = e.target.closest("[data-cancel-batch]");
+      if (cancelBatchBtn) {
+        handleCancelActiveBatch(cancelBatchBtn.dataset.cancelBatch);
+        return;
+      }
+      const cancelBatchTask = e.target.closest("[data-cancel-batch-task]");
+      if (cancelBatchTask) {
+        const bId = cancelBatchTask.dataset.batchId;
+        if (bId) handleCancelActiveBatchTask(cancelBatchTask.dataset.cancelBatchTask, bId);
         return;
       }
       const retryBatchTask = e.target.closest("[data-retry-batch-task]");
@@ -482,7 +511,14 @@ document.addEventListener("DOMContentLoaded", () => {
     try {
       // 勾选多个分P：创建独立多P队列卡片
       if (selectedPages.length > 1) {
-        const { batch_id } = await API.batch([url], fmt.id, downloadSubs, audioOnly, selectedPages);
+        const { batch_id } = await API.batch(
+          [url],
+          fmt.id,
+          downloadSubs,
+          audioOnly,
+          selectedPages,
+          false
+        );
         const meta = {
           title: data.title || url,
           badge: `${selectedPages.length}P · ${audioOnly ? "MP3" : fmt.label || "视频"}`,
@@ -510,26 +546,34 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   }
 
-  function subscribeSingleTask(taskId, meta = {}) {
+  function subscribeSingleTask(taskId, meta = {}, initialPercent = 0) {
     const cardId = "task-" + taskId;
     const prev = state.activeTasks.get(cardId);
     if (prev && prev.es) prev.es.close();
 
-    UI.renderProgress(taskId, { status: "pending", percent: 0, speed: "", eta: "" }, meta);
+    UI.renderProgress(
+      taskId,
+      { status: "pending", percent: initialPercent, speed: initialPercent > 0 ? "断点续传中" : "", eta: "" },
+      meta
+    );
     syncClearDoneBtn();
 
-    const entry = { kind: "single", id: taskId, meta, es: null };
+    const entry = { kind: "single", id: taskId, meta, es: null, lastPercent: initialPercent, cancelledByUser: false };
     state.activeTasks.set(cardId, entry);
 
     entry.es = API.subscribeProgress(
       taskId,
       (msg) => {
+        if (typeof msg.percent === "number") entry.lastPercent = msg.percent;
         UI.renderProgress(taskId, msg, meta);
         if (msg.type === "completed") {
           UI.showToast(meta.audioOnly ? "音频已保存" : "下载完成", "success");
           syncClearDoneBtn();
           loadHistory();
           loadFiles();
+        } else if (msg.type === "cancelled") {
+          if (!entry.cancelledByUser) UI.showToast("已取消下载", "info");
+          syncClearDoneBtn();
         } else if (msg.type === "error") {
           UI.showToast(cleanError(msg.error), "error");
           syncClearDoneBtn();
@@ -546,16 +590,61 @@ document.addEventListener("DOMContentLoaded", () => {
     );
   }
 
+  async function handleCancelSingleTask(taskId) {
+    const cardId = "task-" + taskId;
+    const entry = state.activeTasks.get(cardId);
+    if (entry) {
+      entry.cancelledByUser = true;
+      if (entry.es) {
+        entry.es.close();
+        entry.es = null;
+      }
+    }
+    try {
+      await API.cancelTask(taskId);
+      const pct = entry ? entry.lastPercent || 0 : 0;
+      UI.renderProgress(
+        taskId,
+        { type: "cancelled", status: "cancelled", percent: pct, speed: "", eta: "" },
+        (entry && entry.meta) || {}
+      );
+      syncClearDoneBtn();
+      UI.showToast("已取消下载", "info");
+    } catch (e) {
+      UI.showToast(cleanError(e.message), "error");
+    }
+  }
+
   async function handleRetrySingleTask(taskId) {
     const cardId = "task-" + taskId;
     const existing = state.activeTasks.get(cardId);
     const meta = (existing && existing.meta) || {};
+    const card = activeTasksList
+      ? activeTasksList.querySelector('.active-task-card[data-card-id="' + cardId + '"]')
+      : null;
+    const isResume = card && card.dataset.state === "failed";
+    const initPct = isResume && existing ? existing.lastPercent || 0 : 0;
     try {
       await API.retryTask(taskId);
-      subscribeSingleTask(taskId, meta);
+      subscribeSingleTask(taskId, meta, initPct);
+      UI.showToast(isResume ? "正在断点续传" : "已重新开始下载", "info");
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
     }
+  }
+
+  function formatBatchDoneToast(batch) {
+    const c = batch.completed || 0;
+    const f = batch.failed || 0;
+    const x = batch.cancelled || 0;
+    const parts = [];
+    if (c > 0) parts.push(`完成 ${c} 项`);
+    if (f > 0) parts.push(`失败 ${f} 项`);
+    if (x > 0) parts.push(`取消 ${x} 项`);
+    return {
+      text: parts.join("，") || "队列已结束",
+      type: f > 0 ? "error" : c > 0 ? "success" : "info",
+    };
   }
 
   function startActiveBatchPolling(batchId, meta = {}) {
@@ -571,16 +660,14 @@ document.addEventListener("DOMContentLoaded", () => {
         const batch = await API.getBatchStatus(batchId);
         UI.renderBatchStatus(batch, "active-card", meta);
         syncClearDoneBtn();
-        if (batch.completed + batch.failed >= batch.total && batch.total > 0) {
+        const done = (batch.completed || 0) + (batch.failed || 0) + (batch.cancelled || 0);
+        if (done >= batch.total && batch.total > 0) {
           if (entry.timer) {
             clearInterval(entry.timer);
             entry.timer = null;
           }
-          const ok = batch.failed === 0;
-          UI.showToast(
-            ok ? `已完成 ${batch.completed} 项` : `完成 ${batch.completed} 项，失败 ${batch.failed} 项`,
-            ok ? "success" : "error"
-          );
+          const summary = formatBatchDoneToast(batch);
+          UI.showToast(summary.text, summary.type);
           loadHistory();
           loadFiles();
         }
@@ -599,6 +686,38 @@ document.addEventListener("DOMContentLoaded", () => {
       if (!entry || !entry.timer) {
         startActiveBatchPolling(batchId, (entry && entry.meta) || {});
       }
+      UI.showToast("已重新加入下载", "info");
+    } catch (e) {
+      UI.showToast(cleanError(e.message), "error");
+    }
+  }
+
+  async function handleCancelActiveBatchTask(taskId, batchId) {
+    const cardId = "batch-" + batchId;
+    const entry = state.activeTasks.get(cardId);
+    try {
+      await API.cancelTask(taskId);
+      const batch = await API.getBatchStatus(batchId);
+      UI.renderBatchStatus(batch, "active-card", (entry && entry.meta) || {});
+      syncClearDoneBtn();
+      UI.showToast("已取消该任务", "info");
+    } catch (e) {
+      UI.showToast(cleanError(e.message), "error");
+    }
+  }
+
+  async function handleCancelActiveBatch(batchId) {
+    const cardId = "batch-" + batchId;
+    const entry = state.activeTasks.get(cardId);
+    try {
+      const batch = await API.cancelBatch(batchId);
+      if (entry && entry.timer) {
+        clearInterval(entry.timer);
+        entry.timer = null;
+      }
+      UI.renderBatchStatus(batch, "active-card", (entry && entry.meta) || {});
+      syncClearDoneBtn();
+      UI.showToast("已取消队列任务", "info");
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
     }
@@ -622,14 +741,12 @@ document.addEventListener("DOMContentLoaded", () => {
       try {
         const batch = await API.getBatchStatus(batchId);
         UI.renderBatchStatus(batch, "batch-status");
-        if (batch.completed + batch.failed >= batch.total && batch.total > 0) {
+        const done = (batch.completed || 0) + (batch.failed || 0) + (batch.cancelled || 0);
+        if (done >= batch.total && batch.total > 0) {
           stopBatchPolling();
           setBatchBtns(false);
-          const ok = batch.failed === 0;
-          UI.showToast(
-            ok ? `已完成 ${batch.completed} 项` : `完成 ${batch.completed} 项，失败 ${batch.failed} 项`,
-            ok ? "success" : "error"
-          );
+          const summary = formatBatchDoneToast(batch);
+          UI.showToast(summary.text, summary.type);
           loadHistory();
           loadFiles();
         }
@@ -652,12 +769,23 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const formatId = audioOnly ? null : batchQualitySelect.value || null;
     const downloadSubs = audioOnly ? false : batchSubtitles.checked;
+    const expandPages = batchExpandPages ? batchExpandPages.checked : true;
 
     setBatchBtns(true);
     stopBatchPolling();
     try {
-      const { batch_id } = await API.batch(urls, formatId, downloadSubs, audioOnly);
+      const { batch_id, count } = await API.batch(
+        urls,
+        formatId,
+        downloadSubs,
+        audioOnly,
+        null,
+        expandPages
+      );
       state.batchId = batch_id;
+      if (count > urls.length) {
+        UI.showToast(`已自动展开为 ${count} 个分P任务`, "info");
+      }
       await pollBatch(batch_id);
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
@@ -672,6 +800,35 @@ document.addEventListener("DOMContentLoaded", () => {
         setBatchBtns(true);
         pollBatch(batchId);
       }
+      UI.showToast("已重新加入下载", "info");
+    } catch (e) {
+      UI.showToast(cleanError(e.message), "error");
+    }
+  }
+
+  async function handleCancelBatchTask(taskId, batchId) {
+    try {
+      await API.cancelTask(taskId);
+      const batch = await API.getBatchStatus(batchId);
+      UI.renderBatchStatus(batch, "batch-status");
+      const done = (batch.completed || 0) + (batch.failed || 0) + (batch.cancelled || 0);
+      if (done >= batch.total && batch.total > 0) {
+        stopBatchPolling();
+        setBatchBtns(false);
+      }
+      UI.showToast("已取消该任务", "info");
+    } catch (e) {
+      UI.showToast(cleanError(e.message), "error");
+    }
+  }
+
+  async function handleCancelWholeBatch(batchId) {
+    try {
+      const batch = await API.cancelBatch(batchId);
+      stopBatchPolling();
+      setBatchBtns(false);
+      UI.renderBatchStatus(batch, "batch-status");
+      UI.showToast("已取消队列任务", "info");
     } catch (e) {
       UI.showToast(cleanError(e.message), "error");
     }
@@ -681,9 +838,19 @@ document.addEventListener("DOMContentLoaded", () => {
   batchDownloadAudioBtn.addEventListener("click", () => handleBatchDownload(true));
 
   batchStatusEl.addEventListener("click", (e) => {
-    const btn = e.target.closest("[data-retry-batch-task]");
-    if (btn && state.batchId) {
-      handleRetryBatchTask(btn.dataset.retryBatchTask, state.batchId);
+    const cancelAllBtn = e.target.closest("[data-cancel-batch]");
+    if (cancelAllBtn && state.batchId) {
+      handleCancelWholeBatch(cancelAllBtn.dataset.cancelBatch || state.batchId);
+      return;
+    }
+    const cancelItemBtn = e.target.closest("[data-cancel-batch-task]");
+    if (cancelItemBtn && state.batchId) {
+      handleCancelBatchTask(cancelItemBtn.dataset.cancelBatchTask, state.batchId);
+      return;
+    }
+    const retryBtn = e.target.closest("[data-retry-batch-task]");
+    if (retryBtn && state.batchId) {
+      handleRetryBatchTask(retryBtn.dataset.retryBatchTask, state.batchId);
     }
   });
 

@@ -45,12 +45,13 @@ const API = {
     return this._request("/api/download", { method: "POST", body });
   },
 
-  batch(urls, format_id, download_subtitles, audio_only, pages = null) {
+  batch(urls, format_id, download_subtitles, audio_only, pages = null, expand_pages = true) {
     const body = {
       urls,
       format_id: format_id || null,
       download_subtitles: !!download_subtitles,
       audio_only: !!audio_only,
+      expand_pages: !!expand_pages,
     };
     if (pages && pages.length) body.pages = pages;
     return this._request("/api/batch", { method: "POST", body });
@@ -58,6 +59,18 @@ const API = {
 
   retryTask(task_id) {
     return this._request("/api/tasks/" + encodeURIComponent(task_id) + "/retry", {
+      method: "POST",
+    });
+  },
+
+  cancelTask(task_id) {
+    return this._request("/api/tasks/" + encodeURIComponent(task_id) + "/cancel", {
+      method: "POST",
+    });
+  },
+
+  cancelBatch(batch_id) {
+    return this._request("/api/batch/" + encodeURIComponent(batch_id) + "/cancel", {
       method: "POST",
     });
   },
@@ -171,7 +184,7 @@ const API = {
       try {
         if (onMessage) onMessage(data);
       } catch (_) {}
-      return data.type === "completed" || data.type === "error";
+      return data.type === "completed" || data.type === "error" || data.type === "cancelled";
     }
 
     function splitEvents(buffer) {

@@ -43,7 +43,8 @@ private data class BatchRequest(
     val format_id: String? = null,
     val download_subtitles: Boolean = false,
     val audio_only: Boolean = false,
-    val pages: List<Int>? = null
+    val pages: List<Int>? = null,
+    val expand_pages: Boolean = true
 )
 
 @Serializable
@@ -181,7 +182,7 @@ fun Application.configureRoutes(
                 call.respond(mapOf("task_id" to taskId))
             }
 
-            // 重试任务
+            // 重试任务（失败任务自动断点续传，取消任务重新下载）
             post("/tasks/{task_id}/retry") {
                 val taskId = call.parameters["task_id"] ?: ""
                 val task = taskManager.retryTask(taskId)
@@ -192,7 +193,18 @@ fun Application.configureRoutes(
                 call.respond(mapOf("task_id" to taskId, "status" to task.status))
             }
 
-            // 批量下载 / 多分P批量下载（Android 6–9 按需申请存储权限）
+            // 取消任务并清理临时分片缓存
+            post("/tasks/{task_id}/cancel") {
+                val taskId = call.parameters["task_id"] ?: ""
+                val task = taskManager.cancelTask(taskId)
+                if (task == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("detail" to "任务不存在"))
+                    return@post
+                }
+                call.respond(mapOf("task_id" to taskId, "status" to task.status))
+            }
+
+            // 批量下载 / 多分P批量下载（默认自动展开 B站多P）
             post("/batch") {
                 val req = call.receive<BatchRequest>()
                 val urls = req.urls.map { it.trim() }.filter { it.isNotEmpty() }
@@ -207,9 +219,21 @@ fun Application.configureRoutes(
                     formatId = req.format_id,
                     downloadSubtitles = req.download_subtitles,
                     audioOnly = req.audio_only,
-                    pages = pages
+                    pages = pages,
+                    expandPages = req.expand_pages
                 )
                 call.respond(BatchCreateResponse(batch_id = batchId, count = count))
+            }
+
+            // 取消批次中所有未完成任务
+            post("/batch/{batch_id}/cancel") {
+                val batchId = call.parameters["batch_id"] ?: ""
+                val status = taskManager.cancelBatch(batchId)
+                if (status == null) {
+                    call.respond(HttpStatusCode.NotFound, mapOf("detail" to "批次不存在"))
+                    return@post
+                }
+                call.respond(status)
             }
 
             // 查询任务状态

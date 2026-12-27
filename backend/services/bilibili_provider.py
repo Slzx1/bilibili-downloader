@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 import tempfile
 import time
 import uuid
@@ -22,11 +23,36 @@ from ..config import DOWNLOAD_DIR
 from ._filename_utils import safe_filename as _safe_filename, unique_output_path
 from ._url_utils import extract_url, match_domain
 from .bili_config import bili_config
-from .merger import merge_audio_video, convert_to_mp3, MergeError
+from .merger import merge_audio_video, convert_to_mp3, MergeError, MergeCancelledError
 
 
 class BiliError(Exception):
     """B站解析或下载过程中的错误。"""
+
+
+class BiliCancelledError(BiliError):
+    """用户主动取消 B站下载。"""
+
+
+_RETRY_BACKOFF_SECONDS = (2, 4, 8, 12, 16)
+_CONTENT_RANGE_TOTAL_RE = re.compile(r"/(\d+)\s*$")
+
+
+def _task_cache_dir(task_id: str | None) -> Path:
+    key = re.sub(r"[^0-9A-Za-z_-]", "", task_id or "") or uuid.uuid4().hex[:12]
+    return Path(tempfile.gettempdir()) / "videofetcher_cache" / key
+
+
+def cleanup_bili_cache(task_id: str | None) -> None:
+    """清理指定任务的临时分片缓存目录（容忍不存在）。"""
+    if not task_id:
+        return
+    try:
+        cache_dir = _task_cache_dir(task_id)
+        if cache_dir.exists():
+            shutil.rmtree(cache_dir, ignore_errors=True)
+    except OSError:
+        pass
 
 
 # 浏览器伪装头
@@ -343,6 +369,44 @@ def _build_output_stem(info: dict, fallback: str) -> str:
     return _safe_filename(base, fallback)
 
 
+def expand_bilibili_pages(url: str) -> list[dict]:
+    """轻量展开 B站多P视频（仅请求 view API，不请求 playurl）。
+
+    规则：
+    - 若链接显式携带 ?p=N，不展开，返回该单P。
+    - 若未携带 ?p= 且视频含多个分P，展开为全部分P列表。
+    - 若解析失败或仅单P，回退为单条原始链接。
+    """
+    cleaned = extract_url(url)
+    if not is_bilibili(cleaned):
+        return [{"url": cleaned, "page": None, "title": ""}]
+    try:
+        sess = _new_session()
+        resolved = _resolve_short_url(sess, cleaned)
+        explicit_page = _extract_page_num(resolved)
+        if explicit_page is not None:
+            return [{"url": resolved, "page": explicit_page, "title": ""}]
+
+        bvid, aid = _extract_video_id(resolved)
+        d = _fetch_view(sess, bvid, aid)
+        bvid = d.get("bvid") or bvid
+        title = str(d.get("title") or "")
+        raw_pages = [p for p in (d.get("pages") or []) if p.get("cid")]
+        if len(raw_pages) <= 1 or not bvid:
+            return [{"url": resolved, "page": None, "title": title}]
+
+        canonical = f"https://www.bilibili.com/video/{bvid}"
+        items = []
+        for idx, p in enumerate(raw_pages):
+            pnum = int(p.get("page") or idx + 1)
+            part = str(p.get("part") or f"P{pnum}").strip()
+            disp = f"{title} · P{pnum} {part}".strip() if title else f"P{pnum} {part}".strip()
+            items.append({"url": canonical, "page": pnum, "title": disp})
+        return items
+    except Exception:
+        return [{"url": cleaned, "page": None, "title": ""}]
+
+
 def download_bilibili(
     url: str,
     format_id,
@@ -350,14 +414,18 @@ def download_bilibili(
     progress_callback,
     page: int | None = None,
     parsed_info: dict | None = None,
+    task_id: str | None = None,
+    cancel_event=None,
 ) -> str:
-    """下载 B站视频：选择对应清晰度的 video 流 + 最高带宽 audio 流，ffmpeg 合并为 mp4。"""
+    """下载 B站视频：支持取消、5 次指数退避自动重试与跨失败断点续传，ffmpeg 合并为 mp4。"""
+    if cancel_event is not None and cancel_event.is_set():
+        raise BiliCancelledError("任务已取消")
+
     info = parsed_info if (parsed_info and "_dash" in parsed_info) else parse_bilibili(url, page=page)
     formats = info["formats"]
     if not formats:
         raise BiliError("无可用视频流")
 
-    # 选定清晰度：format_id 优先，否则取最高；不可用时降级到最高
     target_qn = str(format_id) if format_id else formats[0]["id"]
     selected = next((f for f in formats if f["id"] == target_qn), formats[0])
     if selected["id"] != target_qn and progress_callback:
@@ -379,25 +447,64 @@ def download_bilibili(
     stem = _build_output_stem(info, "video")
     output_path = str(unique_output_path(DOWNLOAD_DIR, stem, ".mp4"))
 
-    tmp_dir = Path(tempfile.gettempdir())
-    tmp_id = uuid.uuid4().hex[:8]
-    video_tmp = tmp_dir / f"bili_{tmp_id}_v.mp4"
-    audio_tmp = tmp_dir / f"bili_{tmp_id}_a.m4a"
+    persistent_cache = bool(task_id)
+    cache_dir = _task_cache_dir(task_id)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    video_tmp = cache_dir / "video.part"
+    video_done = cache_dir / "video.done"
+    audio_tmp = cache_dir / "audio.part"
+    audio_done = cache_dir / "audio.done"
+    qn_file = cache_dir / "qn.txt"
+
+    # 若重试时选定清晰度变化，重置视频分片避免混拼流
+    saved_qn = qn_file.read_text(encoding="utf-8").strip() if qn_file.exists() else ""
+    if saved_qn and saved_qn != str(selected["id"]):
+        _cleanup_tmpfiles((video_tmp, video_done))
+    qn_file.write_text(str(selected["id"]), encoding="utf-8")
+
     sess = info.get("_session") or _new_session()
 
     try:
-        _stream_download(video_url, sess, video_tmp, progress_callback, 0, 82, "视频")
-        _stream_download(audio_url, sess, audio_tmp, progress_callback, 82, 95, "音频")
+        if video_done.exists() and video_tmp.exists() and video_tmp.stat().st_size > 0:
+            if progress_callback:
+                progress_callback({"status": "downloading", "percent": 82, "speed": "断点续传", "eta": ""})
+        else:
+            _stream_download(
+                video_url, sess, video_tmp, progress_callback, 0, 82, "视频",
+                cancel_event=cancel_event, done_marker=video_done,
+            )
+
+        if audio_done.exists() and audio_tmp.exists() and audio_tmp.stat().st_size > 0:
+            if progress_callback:
+                progress_callback({"status": "downloading", "percent": 95, "speed": "断点续传", "eta": ""})
+        else:
+            _stream_download(
+                audio_url, sess, audio_tmp, progress_callback, 82, 95, "音频",
+                cancel_event=cancel_event, done_marker=audio_done,
+            )
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise BiliCancelledError("任务已取消")
 
         if progress_callback:
             progress_callback({"status": "merging", "percent": 95, "speed": "合并中", "eta": ""})
         try:
-            merge_audio_video(str(video_tmp), str(audio_tmp), output_path)
+            merge_audio_video(str(video_tmp), str(audio_tmp), output_path, cancel_event=cancel_event)
+        except MergeCancelledError as e:
+            raise BiliCancelledError(str(e)) from e
         except MergeError as e:
             raise BiliError(str(e)) from e
+
+        shutil.rmtree(cache_dir, ignore_errors=True)
         return output_path
-    finally:
-        _cleanup_tmpfiles((video_tmp, audio_tmp))
+    except BiliCancelledError:
+        shutil.rmtree(cache_dir, ignore_errors=True)
+        raise
+    except Exception:
+        # 失败时保留已下载分片，供用户网络恢复后手动断点续传
+        if not persistent_cache:
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        raise
 
 
 def download_bilibili_audio(
@@ -405,8 +512,13 @@ def download_bilibili_audio(
     progress_callback,
     page: int | None = None,
     parsed_info: dict | None = None,
+    task_id: str | None = None,
+    cancel_event=None,
 ) -> str:
-    """仅下载 B站视频的音频流，用 ffmpeg 转为 mp3。"""
+    """仅下载 B站视频的音频流并转码为 mp3，支持取消与跨失败断点续传。"""
+    if cancel_event is not None and cancel_event.is_set():
+        raise BiliCancelledError("任务已取消")
+
     info = parsed_info if (parsed_info and "_dash" in parsed_info) else parse_bilibili(url, page=page)
     dash = info["_dash"]
     audio_url = _pick_best_audio_url(dash)
@@ -415,23 +527,44 @@ def download_bilibili_audio(
     stem = _build_output_stem(info, "audio")
     output_path = str(unique_output_path(DOWNLOAD_DIR, stem, ".mp3"))
 
-    tmp_dir = Path(tempfile.gettempdir())
-    tmp_id = uuid.uuid4().hex[:8]
-    audio_tmp = tmp_dir / f"bili_{tmp_id}_a.m4a"
+    persistent_cache = bool(task_id)
+    cache_dir = _task_cache_dir(task_id)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    audio_tmp = cache_dir / "audio.part"
+    audio_done = cache_dir / "audio.done"
     sess = info.get("_session") or _new_session()
 
     try:
-        _stream_download(audio_url, sess, audio_tmp, progress_callback, 0, 90, "音频")
+        if audio_done.exists() and audio_tmp.exists() and audio_tmp.stat().st_size > 0:
+            if progress_callback:
+                progress_callback({"status": "downloading", "percent": 90, "speed": "断点续传", "eta": ""})
+        else:
+            _stream_download(
+                audio_url, sess, audio_tmp, progress_callback, 0, 90, "音频",
+                cancel_event=cancel_event, done_marker=audio_done,
+            )
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise BiliCancelledError("任务已取消")
 
         if progress_callback:
             progress_callback({"status": "merging", "percent": 90, "speed": "转码 MP3", "eta": ""})
         try:
-            convert_to_mp3(str(audio_tmp), output_path)
+            convert_to_mp3(str(audio_tmp), output_path, cancel_event=cancel_event)
+        except MergeCancelledError as e:
+            raise BiliCancelledError(str(e)) from e
         except MergeError as e:
             raise BiliError(str(e)) from e
+
+        shutil.rmtree(cache_dir, ignore_errors=True)
         return output_path
-    finally:
-        _cleanup_tmpfiles((audio_tmp,))
+    except BiliCancelledError:
+        shutil.rmtree(cache_dir, ignore_errors=True)
+        raise
+    except Exception:
+        if not persistent_cache:
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        raise
 
 
 def _stream_download(
@@ -442,11 +575,17 @@ def _stream_download(
     weight_start: int,
     weight_end: int,
     label: str,
+    cancel_event=None,
+    done_marker: Path | None = None,
 ) -> None:
-    """流式下载分片到 dest，按 weight 区间映射进度，节流推送实时速度与 ETA。"""
-    max_retries = 3
+    """流式下载分片到 dest，支持 5 次指数退避自动重试、Range 断点续传与即时取消。"""
+    max_retries = len(_RETRY_BACKOFF_SECONDS)
+    last_percent = weight_start
 
-    for attempt in range(1, max_retries + 1):
+    for attempt in range(max_retries + 1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise BiliCancelledError("任务已取消")
+
         try:
             resume_pos = dest.stat().st_size if dest.exists() else 0
             headers = {}
@@ -454,12 +593,25 @@ def _stream_download(
                 headers["Range"] = f"bytes={resume_pos}-"
 
             with sess.get(url, stream=True, timeout=(10, 60), headers=headers) as r:
+                # 416 Range Not Satisfiable：检查是否早已完整下载
+                if r.status_code == 416 and resume_pos > 0:
+                    cr = r.headers.get("Content-Range", "")
+                    m = _CONTENT_RANGE_TOTAL_RE.search(cr)
+                    if m and resume_pos >= int(m.group(1)) > 0:
+                        if done_marker is not None:
+                            done_marker.write_text("ok", encoding="utf-8")
+                        return
+                    # 否则本地分片异常，清空重下
+                    _cleanup_tmpfiles((dest,))
+                    raise requests.ConnectionError("断点校验异常，重新下载")
+
                 if resume_pos > 0 and r.status_code == 200:
                     resume_pos = 0
                     mode = "wb"
                 else:
                     mode = "ab" if resume_pos > 0 else "wb"
                 r.raise_for_status()
+
                 content_len = int(r.headers.get("Content-Length", 0) or 0)
                 total = (content_len + resume_pos) if content_len > 0 else 0
                 downloaded = resume_pos
@@ -467,8 +619,24 @@ def _stream_download(
                 start_ts = time.monotonic()
                 last_emit_ts = 0.0
 
+                if total > 0 and resume_pos > 0:
+                    ratio = min(downloaded / total, 1.0)
+                    last_percent = weight_start + int(ratio * (weight_end - weight_start))
+                    if progress_callback:
+                        try:
+                            progress_callback({
+                                "status": "downloading",
+                                "percent": last_percent,
+                                "speed": "断点续传中",
+                                "eta": "",
+                            })
+                        except Exception:
+                            pass
+
                 with open(dest, mode) as f:
                     for chunk in r.iter_content(chunk_size=1024 * 64):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise BiliCancelledError("任务已取消")
                         if not chunk:
                             continue
                         f.write(chunk)
@@ -486,21 +654,48 @@ def _stream_download(
                             remaining_bytes = max(total - downloaded, 0)
                             eta_sec = (remaining_bytes / bps) if bps > 0 else 0
                             ratio = min(downloaded / total, 1.0)
-                            percent = weight_start + int(ratio * (weight_end - weight_start))
+                            last_percent = weight_start + int(ratio * (weight_end - weight_start))
                             try:
                                 progress_callback({
                                     "status": "downloading",
-                                    "percent": percent,
+                                    "percent": last_percent,
                                     "speed": _format_speed(bps),
                                     "eta": _format_eta(eta_sec),
                                 })
                             except Exception:
                                 pass
+
+                if cancel_event is not None and cancel_event.is_set():
+                    raise BiliCancelledError("任务已取消")
+
+                # 防止连接被半途掐断返回提前 EOF
+                if total > 0 and downloaded < total:
+                    raise requests.ConnectionError(f"连接提前中断 ({downloaded}/{total})")
+
+            if done_marker is not None:
+                done_marker.write_text("ok", encoding="utf-8")
             return
-        except (requests.Timeout, requests.ConnectionError) as e:
+        except BiliCancelledError:
+            raise
+        except (requests.Timeout, requests.ConnectionError, OSError) as e:
             if attempt < max_retries:
-                time.sleep(1.5)
+                delay = _RETRY_BACKOFF_SECONDS[attempt]
+                if progress_callback:
+                    try:
+                        progress_callback({
+                            "status": "downloading",
+                            "percent": last_percent,
+                            "speed": f"网络重连 {attempt + 1}/{max_retries} ({delay}s)",
+                            "eta": "",
+                        })
+                    except Exception:
+                        pass
+                if cancel_event is not None:
+                    if cancel_event.wait(delay):
+                        raise BiliCancelledError("任务已取消")
+                else:
+                    time.sleep(delay)
                 continue
-            raise BiliError(f"下载{label}流失败（重试 {max_retries} 次仍失败）：{e}") from e
+            raise BiliError(f"下载{label}流失败（自动重试 {max_retries} 次仍失败，可网络恢复后断点续传）：{e}") from e
         except requests.RequestException as e:
             raise BiliError(f"下载{label}流失败：{e}") from e

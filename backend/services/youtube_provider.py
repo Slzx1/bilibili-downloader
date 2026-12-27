@@ -10,8 +10,11 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
+import uuid
 from pathlib import Path
 
 import yt_dlp
@@ -89,6 +92,27 @@ class YouTubeError(Exception):
     def __init__(self, message: str, stage: str = "unknown") -> None:
         super().__init__(message)
         self.stage = stage
+
+
+class YouTubeCancelledError(YouTubeError):
+    """用户主动取消 YouTube 下载。"""
+
+
+def _yt_cache_dir(task_id: str | None) -> Path:
+    key = re.sub(r"[^0-9A-Za-z_-]", "", task_id or "") or uuid.uuid4().hex[:12]
+    return Path(tempfile.gettempdir()) / "videofetcher_cache" / f"yt_{key}"
+
+
+def cleanup_youtube_cache(task_id: str | None) -> None:
+    """清理 YouTube 任务临时缓存目录。"""
+    if not task_id:
+        return
+    try:
+        d = _yt_cache_dir(task_id)
+        if d.exists():
+            shutil.rmtree(d, ignore_errors=True)
+    except OSError:
+        pass
 
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -270,11 +294,13 @@ def parse_youtube(url: str) -> dict:
         raise YouTubeError(f"解析失败：{err}", stage="extract_info") from e
 
 
-def _make_progress_hook(progress_callback, multi_stream: bool = True):
-    """构造 yt-dlp progress_hook：平滑单调映射双流进度，避免进度条来回跳动。"""
+def _make_progress_hook(progress_callback, multi_stream: bool = True, cancel_event=None):
+    """构造 yt-dlp progress_hook：平滑单调映射双流进度，并支持即时取消。"""
     state = {"stream_idx": 0, "last_emit": 0.0}
 
     def _hook(d):
+        if cancel_event is not None and cancel_event.is_set():
+            raise YouTubeCancelledError("任务已取消", stage="download")
         try:
             status = d.get("status")
             if status == "downloading":
@@ -305,25 +331,58 @@ def _make_progress_hook(progress_callback, multi_stream: bool = True):
                 if eta in ("Unknown", "N/A"):
                     eta = ""
 
-                progress_callback({
-                    "status": "downloading",
-                    "percent": min(95, int(mapped)),
-                    "speed": speed,
-                    "eta": eta,
-                })
+                if progress_callback:
+                    progress_callback({
+                        "status": "downloading",
+                        "percent": min(95, int(mapped)),
+                        "speed": speed,
+                        "eta": eta,
+                    })
             elif status == "finished":
                 state["stream_idx"] += 1
-                if not multi_stream or state["stream_idx"] >= 2:
+                if progress_callback and (not multi_stream or state["stream_idx"] >= 2):
                     progress_callback({
                         "status": "merging",
                         "percent": 95,
                         "speed": "处理中",
                         "eta": "",
                     })
+        except YouTubeCancelledError:
+            raise
         except Exception:
             pass
 
     return _hook
+
+
+def _publish_from_cache(cache_dir: Path, expected_stem: str, ext: str, final_stem: str) -> str:
+    """将 yt-dlp 在任务缓存目录生成的成品（及字幕）移动到 DOWNLOAD_DIR，并清理缓存目录。"""
+    candidates = [
+        p for p in cache_dir.iterdir()
+        if p.is_file() and p.name.startswith(expected_stem) and not p.name.endswith(".part")
+    ]
+    media = [p for p in candidates if p.suffix.lower() not in _SUBTITLE_EXTS]
+    exact_ext = [p for p in media if p.suffix.lower() == ext.lower()]
+    matches = exact_ext or media
+    if not matches:
+        raise YouTubeError("下载完成后未找到输出文件", stage="download")
+    matches.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    src = matches[0]
+    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    target = unique_output_path(DOWNLOAD_DIR, final_stem, src.suffix or ext)
+    shutil.move(str(src), str(target))
+
+    # 同步移动附带字幕
+    for sub in candidates:
+        if sub.suffix.lower() in _SUBTITLE_EXTS and sub.exists():
+            sub_target = target.with_name(target.stem + sub.name[len(expected_stem):])
+            try:
+                shutil.move(str(sub), str(sub_target))
+            except OSError:
+                pass
+
+    shutil.rmtree(cache_dir, ignore_errors=True)
+    return str(target)
 
 
 def download_youtube(
@@ -332,19 +391,23 @@ def download_youtube(
     download_subtitles: bool,
     progress_callback,
     parsed_info: dict | None = None,
+    task_id: str | None = None,
+    cancel_event=None,
 ) -> str:
-    """下载 YouTube 视频并合并为 mp4。"""
+    """下载 YouTube 视频并合并为 mp4（支持取消与跨失败断点续传）。"""
+    if cancel_event is not None and cancel_event.is_set():
+        raise YouTubeCancelledError("任务已取消", stage="download")
+
     cleaned_url = extract_url(url)
     info = parsed_info if parsed_info else parse_youtube(cleaned_url)
     safe_title = _safe_filename(info.get("title") or "", "video")
-    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    target_path = unique_output_path(DOWNLOAD_DIR, safe_title, ".mp4")
-    stem = target_path.stem
-    final_mp4 = str(target_path)
-    outtmpl = str(DOWNLOAD_DIR / f"{stem}.%(ext)s")
+    persistent_cache = bool(task_id)
+    cache_dir = _yt_cache_dir(task_id)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    work_stem = "media"
+    outtmpl = str(cache_dir / f"{work_stem}.%(ext)s")
 
     if format_id:
-        # 优先配 m4a 音频，无 m4a 则配任意音频；若 format_id 本身是音视频混合流则直接下载
         fmt = f"{format_id}+bestaudio[ext=m4a]/{format_id}+bestaudio/{format_id}/best"
     else:
         fmt = "bestvideo*+bestaudio/best"
@@ -355,6 +418,9 @@ def download_youtube(
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
+        "continuedl": True,
+        "retries": 5,
+        "fragment_retries": 5,
         "merge_output_format": "mp4",
         "format": fmt,
         "writesubtitles": bool(download_subtitles),
@@ -362,27 +428,41 @@ def download_youtube(
         "subtitleslangs": ["zh-Hans", "zh-CN", "en"],
     }
     _apply_default_opts(opts)
-    if progress_callback:
-        opts["progress_hooks"] = [_make_progress_hook(progress_callback, multi_stream=True)]
+    opts["progress_hooks"] = [_make_progress_hook(progress_callback, multi_stream=True, cancel_event=cancel_event)]
 
-    _run_ytdlp_download(cleaned_url, opts, "download", format_tag=format_id or "best")
-    return _locate_download(final_mp4, stem, ".mp4")
+    try:
+        _run_ytdlp_download(cleaned_url, opts, "download", format_tag=format_id or "best")
+        if cancel_event is not None and cancel_event.is_set():
+            raise YouTubeCancelledError("任务已取消", stage="download")
+        return _publish_from_cache(cache_dir, work_stem, ".mp4", safe_title)
+    except YouTubeCancelledError:
+        shutil.rmtree(cache_dir, ignore_errors=True)
+        raise
+    except Exception:
+        if not persistent_cache:
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        raise
 
 
 def download_youtube_audio(
     url: str,
     progress_callback,
     parsed_info: dict | None = None,
+    task_id: str | None = None,
+    cancel_event=None,
 ) -> str:
-    """仅下载 YouTube 音频并转码为 mp3。"""
+    """仅下载 YouTube 音频并转码为 mp3（支持取消与跨失败断点续传）。"""
+    if cancel_event is not None and cancel_event.is_set():
+        raise YouTubeCancelledError("任务已取消", stage="download")
+
     cleaned_url = extract_url(url)
     info = parsed_info if parsed_info else parse_youtube(cleaned_url)
     safe_title = _safe_filename(info.get("title") or "", "audio")
-    DOWNLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    target_path = unique_output_path(DOWNLOAD_DIR, safe_title, ".mp3")
-    stem = target_path.stem
-    final_mp3 = str(target_path)
-    outtmpl = str(DOWNLOAD_DIR / f"{stem}.%(ext)s")
+    persistent_cache = bool(task_id)
+    cache_dir = _yt_cache_dir(task_id)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    work_stem = "audio"
+    outtmpl = str(cache_dir / f"{work_stem}.%(ext)s")
 
     opts: dict = {
         "outtmpl": outtmpl,
@@ -390,6 +470,9 @@ def download_youtube_audio(
         "quiet": True,
         "no_warnings": True,
         "noplaylist": True,
+        "continuedl": True,
+        "retries": 5,
+        "fragment_retries": 5,
         "format": "bestaudio/best",
         "postprocessors": [
             {
@@ -400,11 +483,20 @@ def download_youtube_audio(
         ],
     }
     _apply_default_opts(opts)
-    if progress_callback:
-        opts["progress_hooks"] = [_make_progress_hook(progress_callback, multi_stream=False)]
+    opts["progress_hooks"] = [_make_progress_hook(progress_callback, multi_stream=False, cancel_event=cancel_event)]
 
-    _run_ytdlp_download(cleaned_url, opts, "download", format_tag="bestaudio")
-    return _locate_download(final_mp3, stem, ".mp3")
+    try:
+        _run_ytdlp_download(cleaned_url, opts, "download", format_tag="bestaudio")
+        if cancel_event is not None and cancel_event.is_set():
+            raise YouTubeCancelledError("任务已取消", stage="download")
+        return _publish_from_cache(cache_dir, work_stem, ".mp3", safe_title)
+    except YouTubeCancelledError:
+        shutil.rmtree(cache_dir, ignore_errors=True)
+        raise
+    except Exception:
+        if not persistent_cache:
+            shutil.rmtree(cache_dir, ignore_errors=True)
+        raise
 
 
 def _run_ytdlp_download(url: str, opts: dict, stage: str, format_tag=None) -> None:
@@ -413,6 +505,8 @@ def _run_ytdlp_download(url: str, opts: dict, stage: str, format_tag=None) -> No
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             ydl.download([url])
+    except YouTubeCancelledError:
+        raise
     except Exception as e:
         _log_stage(stage, False, time.time() - start, error=str(e))
         raise YouTubeError(f"下载失败：{e}", stage=stage) from e

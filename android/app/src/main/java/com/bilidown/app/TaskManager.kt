@@ -1,13 +1,19 @@
 package com.bilidown.app
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -16,7 +22,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * 下载任务管理器：协程调度 + tier 档位选择 + 多P/重试 + SSE 进度广播。
+ * 下载任务管理器：协程调度 + 取消与缓存清理 + 断点重试 + 多P展开 + SSE 进度广播。
  */
 class TaskManager(
     private val biliParser: BiliParser,
@@ -33,16 +39,19 @@ class TaskManager(
         const val MERGING = "merging"
         const val COMPLETED = "completed"
         const val FAILED = "failed"
+        const val CANCELLED = "cancelled"
     }
 
     private data class TaskInfo(
         var status: TaskStatus,
+        var cancelToken: BiliDownloader.CancelToken = BiliDownloader.CancelToken(),
+        var job: Job? = null,
         var subscribers: MutableList<Channel<ProgressMessage>> = mutableListOf()
     )
 
     private val tasks = ConcurrentHashMap<String, TaskInfo>()
     private val batches = ConcurrentHashMap<String, MutableList<String>>()
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val semaphore = Semaphore(MAX_CONCURRENCY)
 
     private fun nowIso(): String {
@@ -70,13 +79,15 @@ class TaskManager(
         formatId: String? = null,
         downloadSubtitles: Boolean = false,
         audioOnly: Boolean = false,
-        page: Int? = null
+        page: Int? = null,
+        title: String = ""
     ): String {
         val taskId = UUID.randomUUID().toString().replace("-", "")
         val cleanedUrl = biliParser.extractUrl(url)
         val taskStatus = TaskStatus(
             id = taskId,
             url = cleanedUrl,
+            title = title,
             page = page,
             format_id = formatId,
             download_subtitles = downloadSubtitles,
@@ -89,37 +100,93 @@ class TaskManager(
         return taskId
     }
 
+    fun cancelTask(taskId: String): TaskStatus? {
+        val taskInfo = tasks[taskId] ?: return null
+        if (taskInfo.status.status == COMPLETED) return taskInfo.status
+
+        taskInfo.cancelToken.cancel()
+        taskInfo.job?.cancel()
+
+        val lastPct = taskInfo.status.progress.percent
+        taskInfo.status = taskInfo.status.copy(
+            status = CANCELLED,
+            error = null,
+            progress = ProgressInfo(status = CANCELLED, percent = lastPct)
+        )
+        biliDownloader.cleanupTaskCache(taskId)
+
+        broadcast(
+            taskId,
+            ProgressMessage(
+                type = "cancelled",
+                status = CANCELLED,
+                percent = lastPct
+            )
+        )
+        return taskInfo.status
+    }
+
+    fun cancelBatch(batchId: String): BatchStatusResponse? {
+        val taskIds = batches[batchId] ?: return null
+        for (tid in taskIds) {
+            val t = tasks[tid]?.status
+            if (t != null && t.status != COMPLETED) {
+                cancelTask(tid)
+            }
+        }
+        return getBatchStatus(batchId)
+    }
+
     fun retryTask(taskId: String): TaskStatus? {
         val taskInfo = tasks[taskId] ?: return null
         val cur = taskInfo.status.status
-        if (cur != FAILED && cur != COMPLETED) return taskInfo.status
+        if (cur != FAILED && cur != CANCELLED && cur != COMPLETED) return taskInfo.status
+
+        // 失败重试保留当前进度与分片以实现断点续传；取消/完成后重下从 0% 开始
+        val keepPct = if (cur == FAILED) taskInfo.status.progress.percent else 0
+        if (cur != FAILED) {
+            biliDownloader.cleanupTaskCache(taskId)
+        }
+
+        taskInfo.cancelToken = BiliDownloader.CancelToken()
         taskInfo.status = taskInfo.status.copy(
             status = PENDING,
             error = null,
             file_path = null,
-            progress = ProgressInfo(status = PENDING, percent = 0)
+            progress = ProgressInfo(status = PENDING, percent = keepPct)
         )
         scheduleTask(taskId)
         return taskInfo.status
     }
 
     private fun scheduleTask(taskId: String) {
-        scope.launch {
+        val taskInfo = tasks[taskId] ?: return
+        val token = taskInfo.cancelToken
+        taskInfo.job = scope.launch {
+            if (token.isCancelled()) {
+                biliDownloader.cleanupTaskCache(taskId)
+                return@launch
+            }
             semaphore.acquire()
             try {
-                runDownload(taskId)
+                if (token.isCancelled()) {
+                    biliDownloader.cleanupTaskCache(taskId)
+                    return@launch
+                }
+                runDownload(taskId, token)
             } finally {
                 semaphore.release()
             }
         }
     }
 
-    fun createBatch(
+    suspend fun createBatch(
         urls: List<String>,
         formatId: String? = null,
         downloadSubtitles: Boolean = false,
         audioOnly: Boolean = false,
-        pages: List<Int>? = null
+        pages: List<Int>? = null,
+        expandPages: Boolean = true
     ): Pair<String, Int> {
         val batchId = UUID.randomUUID().toString().replace("-", "")
         val taskIds = mutableListOf<String>()
@@ -127,6 +194,31 @@ class TaskManager(
             val baseUrl = biliParser.extractUrl(urls[0])
             for (p in pages) {
                 taskIds.add(createTask(baseUrl, formatId, downloadSubtitles, audioOnly, page = p))
+            }
+        } else if (expandPages) {
+            val expandedGroups = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    urls.map { u ->
+                        async {
+                            if (biliParser.isBilibili(u)) biliParser.expandPages(u)
+                            else listOf(BiliParser.ExpandedPageItem(url = biliParser.extractUrl(u)))
+                        }
+                    }.awaitAll()
+                }
+            }
+            for (group in expandedGroups) {
+                for (item in group) {
+                    taskIds.add(
+                        createTask(
+                            item.url,
+                            formatId,
+                            downloadSubtitles,
+                            audioOnly,
+                            page = item.page,
+                            title = item.title
+                        )
+                    )
+                }
             }
         } else {
             for (url in urls) {
@@ -144,11 +236,13 @@ class TaskManager(
         val taskList = taskIds.mapNotNull { tasks[it]?.status }
         val completed = taskList.count { it.status == COMPLETED }
         val failed = taskList.count { it.status == FAILED }
+        val cancelled = taskList.count { it.status == CANCELLED }
         return BatchStatusResponse(
             batch_id = batchId,
             total = taskList.size,
             completed = completed,
             failed = failed,
+            cancelled = cancelled,
             tasks = taskList
         )
     }
@@ -162,18 +256,22 @@ class TaskManager(
         }
 
         val status = taskInfo.status.status
-        if (status == COMPLETED) {
-            channel.trySend(
+        when (status) {
+            COMPLETED -> channel.trySend(
                 ProgressMessage(
                     type = "completed", status = COMPLETED, percent = 100,
                     file_path = taskInfo.status.file_path ?: ""
                 )
             )
-        } else if (status == FAILED) {
-            channel.trySend(
+            FAILED -> channel.trySend(
                 ProgressMessage(
                     type = "error", status = FAILED, percent = taskInfo.status.progress.percent,
                     error = taskInfo.status.error ?: ""
+                )
+            )
+            CANCELLED -> channel.trySend(
+                ProgressMessage(
+                    type = "cancelled", status = CANCELLED, percent = taskInfo.status.progress.percent
                 )
             )
         }
@@ -185,7 +283,7 @@ class TaskManager(
                     emit(ProgressMessage(type = "heartbeat"))
                 } else {
                     emit(msg)
-                    if (msg.type == "completed" || msg.type == "error") break
+                    if (msg.type == "completed" || msg.type == "error" || msg.type == "cancelled") break
                 }
             }
         } finally {
@@ -194,8 +292,13 @@ class TaskManager(
         }
     }
 
-    private suspend fun runDownload(taskId: String) {
+    private fun runDownload(taskId: String, cancelToken: BiliDownloader.CancelToken) {
         val taskInfo = tasks[taskId] ?: return
+        if (cancelToken.isCancelled() || taskInfo.status.status == CANCELLED) {
+            biliDownloader.cleanupTaskCache(taskId)
+            return
+        }
+
         val task = taskInfo.status
         val url = task.url
         val formatId = task.format_id
@@ -203,40 +306,49 @@ class TaskManager(
         val page = task.page
 
         val progressCallback: ProgressCallback = { progress ->
-            val cbStatus = progress.status
-            taskInfo.status = taskInfo.status.copy(
-                status = when (cbStatus) {
-                    "downloading" -> DOWNLOADING
-                    "merging" -> MERGING
-                    else -> taskInfo.status.status
-                },
-                progress = progress
-            )
+            if (!cancelToken.isCancelled() && taskInfo.status.status != CANCELLED) {
+                val cbStatus = progress.status
+                taskInfo.status = taskInfo.status.copy(
+                    status = when (cbStatus) {
+                        "downloading" -> DOWNLOADING
+                        "merging" -> MERGING
+                        else -> taskInfo.status.status
+                    },
+                    progress = progress
+                )
+                broadcast(
+                    taskId,
+                    ProgressMessage(
+                        type = "progress",
+                        status = cbStatus,
+                        percent = progress.percent,
+                        speed = progress.speed,
+                        eta = progress.eta
+                    )
+                )
+            }
+        }
+
+        try {
+            val initPct = taskInfo.status.progress.percent
+            taskInfo.status = taskInfo.status.copy(status = DOWNLOADING)
             broadcast(
                 taskId,
                 ProgressMessage(
                     type = "progress",
-                    status = cbStatus,
-                    percent = progress.percent,
-                    speed = progress.speed,
-                    eta = progress.eta
+                    status = DOWNLOADING,
+                    percent = initPct,
+                    speed = if (initPct > 0) "准备中" else "解析中"
                 )
-            )
-        }
-
-        try {
-            taskInfo.status = taskInfo.status.copy(status = DOWNLOADING)
-            broadcast(
-                taskId,
-                ProgressMessage(type = "progress", status = DOWNLOADING, percent = 0, speed = "解析中")
             )
 
             if (!biliParser.isBilibili(url)) {
                 throw IllegalArgumentException("暂不支持该链接，Android 端仅支持哔哩哔哩")
             }
 
-            // 单次解析，复用给下载与历史记录
             val parsedInfo = biliParser.parse(url, page = page)
+            if (cancelToken.isCancelled()) throw BiliDownloader.DownloadCancelledError()
+
             val displayTitle = if (parsedInfo.partTitle.isNotEmpty()) {
                 "${parsedInfo.title} · P${parsedInfo.currentPage} ${parsedInfo.partTitle}"
             } else {
@@ -245,7 +357,14 @@ class TaskManager(
             taskInfo.status = taskInfo.status.copy(title = displayTitle, platform = "bilibili")
 
             val filePath = if (audioOnly) {
-                biliDownloader.downloadAudio(url, progressCallback, page = page, parsedInfo = parsedInfo)
+                biliDownloader.downloadAudio(
+                    url,
+                    progressCallback,
+                    page = page,
+                    parsedInfo = parsedInfo,
+                    taskId = taskId,
+                    cancelToken = cancelToken
+                )
             } else {
                 val actualFormatId = when {
                     formatId.isNullOrBlank() -> pickFormatIdByTier(parsedInfo.formats, null)
@@ -256,9 +375,17 @@ class TaskManager(
                     else -> formatId
                 }
                 biliDownloader.downloadVideo(
-                    url, actualFormatId, progressCallback, page = page, parsedInfo = parsedInfo
+                    url,
+                    actualFormatId,
+                    progressCallback,
+                    page = page,
+                    parsedInfo = parsedInfo,
+                    taskId = taskId,
+                    cancelToken = cancelToken
                 )
             }
+
+            if (cancelToken.isCancelled()) throw BiliDownloader.DownloadCancelledError()
 
             taskInfo.status = taskInfo.status.copy(
                 status = COMPLETED,
@@ -284,7 +411,15 @@ class TaskManager(
                     file_path = filePath
                 )
             )
+        } catch (_: BiliDownloader.DownloadCancelledError) {
+            markCancelled(taskId, taskInfo)
+        } catch (_: CancellationException) {
+            markCancelled(taskId, taskInfo)
         } catch (e: Exception) {
+            if (cancelToken.isCancelled()) {
+                markCancelled(taskId, taskInfo)
+                return
+            }
             val errMsg = e.message ?: e.javaClass.simpleName
             val lastPct = taskInfo.status.progress.percent
             taskInfo.status = taskInfo.status.copy(
@@ -302,6 +437,24 @@ class TaskManager(
                 )
             )
         }
+    }
+
+    private fun markCancelled(taskId: String, taskInfo: TaskInfo) {
+        biliDownloader.cleanupTaskCache(taskId)
+        val lastPct = taskInfo.status.progress.percent
+        taskInfo.status = taskInfo.status.copy(
+            status = CANCELLED,
+            error = null,
+            progress = ProgressInfo(status = CANCELLED, percent = lastPct)
+        )
+        broadcast(
+            taskId,
+            ProgressMessage(
+                type = "cancelled",
+                status = CANCELLED,
+                percent = lastPct
+            )
+        )
     }
 
     private fun broadcast(taskId: String, message: ProgressMessage) {

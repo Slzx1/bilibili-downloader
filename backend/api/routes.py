@@ -77,8 +77,17 @@ def download(req: DownloadRequest):
 
 @router.post("/tasks/{task_id}/retry")
 def retry_task(task_id: str):
-    """重试失败或已结束的任务。"""
+    """重试失败（断点续传）或已取消/已结束的任务。"""
     task = task_manager.retry_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    return {"task_id": task_id, "status": task["status"]}
+
+
+@router.post("/tasks/{task_id}/cancel")
+def cancel_task(task_id: str):
+    """取消下载任务并清理临时分片缓存（含失败后保留的断点分片）。"""
+    task = task_manager.cancel_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="任务不存在")
     return {"task_id": task_id, "status": task["status"]}
@@ -110,21 +119,30 @@ async def task_progress(task_id: str):
 
 @router.post("/batch")
 def batch(req: BatchRequest):
-    """批量下载：支持多个 URL，或单视频的多个分P（pages）。"""
+    """批量下载：支持多个 URL、自动展开 B站多P，或单视频的多个分P（pages）。"""
     urls = [u.strip() for u in req.urls if u and u.strip()]
     if not urls:
         raise HTTPException(status_code=400, detail="URL 列表为空")
 
     pages = [int(p) for p in (req.pages or []) if int(p) >= 1]
-    batch_id = task_manager.create_batch(
+    batch_id, count = task_manager.create_batch(
         urls=urls,
         format_id=req.format_id,
         download_subtitles=req.download_subtitles,
         audio_only=req.audio_only,
         pages=pages or None,
+        expand_pages=bool(req.expand_pages),
     )
-    count = len(pages) if (pages and len(urls) == 1) else len(urls)
     return {"batch_id": batch_id, "count": count}
+
+
+@router.post("/batch/{batch_id}/cancel")
+def cancel_batch(batch_id: str):
+    """取消批次中所有未完成的任务并清理临时缓存。"""
+    status = task_manager.cancel_batch(batch_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail="批次不存在")
+    return status
 
 
 @router.get("/tasks/{task_id}")

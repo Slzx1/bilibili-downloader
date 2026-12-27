@@ -12,8 +12,8 @@ android {
         applicationId = "com.bilidown.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 8
-        versionName = "1.3.1"
+        versionCode = 9
+        versionName = "1.4.0"
     }
 
     buildTypes {

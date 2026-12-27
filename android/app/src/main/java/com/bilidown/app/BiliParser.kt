@@ -235,6 +235,53 @@ class BiliParser(private val biliConfig: BiliConfig) {
         )
     }
 
+    data class ExpandedPageItem(
+        val url: String,
+        val page: Int? = null,
+        val title: String = ""
+    )
+
+    /**
+     * 轻量展开 B站多P链接（仅请求 view 接口，不请求 playurl）。
+     * - 链接显式携带 ?p=N 时不展开，仅返回指定 P。
+     * - 无 ?p= 且含多P时展开为全部分P。
+     * - 解析失败或单P时回退为单条任务。
+     */
+    fun expandPages(url: String): List<ExpandedPageItem> {
+        val cleaned = extractUrl(url)
+        if (!isBilibili(cleaned)) return listOf(ExpandedPageItem(url = cleaned))
+        return try {
+            val client = newClient()
+            val resolved = resolveShortUrl(client, cleaned)
+            val explicitPage = extractPageNum(resolved)
+            if (explicitPage != null) {
+                return listOf(ExpandedPageItem(url = resolved, page = explicitPage))
+            }
+            val (initBvid, initAid) = extractVideoId(resolved)
+            val viewData = fetchViewApi(client, initBvid, initAid)
+            val data = viewData.getJSONObject("data")
+            val bvid = data.optString("bvid", "").ifEmpty { initBvid ?: "" }
+            val title = data.optString("title", "")
+            val rawPages = data.optJSONArray("pages")
+            if (rawPages == null || rawPages.length() <= 1 || bvid.isEmpty()) {
+                return listOf(ExpandedPageItem(url = resolved, title = title))
+            }
+            val canonical = "https://www.bilibili.com/video/$bvid"
+            val result = mutableListOf<ExpandedPageItem>()
+            for (i in 0 until rawPages.length()) {
+                val p = rawPages.getJSONObject(i)
+                if (p.optLong("cid", 0L) == 0L) continue
+                val pnum = p.optInt("page", i + 1)
+                val part = p.optString("part", "P$pnum").trim()
+                val disp = if (title.isNotEmpty()) "$title · P$pnum $part".trim() else "P$pnum $part".trim()
+                result.add(ExpandedPageItem(url = canonical, page = pnum, title = disp))
+            }
+            if (result.isEmpty()) listOf(ExpandedPageItem(url = resolved, title = title)) else result
+        } catch (_: Exception) {
+            listOf(ExpandedPageItem(url = cleaned))
+        }
+    }
+
     fun toParseResult(info: ParseInfo): ParseResult {
         return ParseResult(
             title = info.title,
