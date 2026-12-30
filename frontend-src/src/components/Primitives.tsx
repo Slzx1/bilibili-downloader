@@ -364,26 +364,16 @@ export function AnimatedThemeButton({
   onToggle,
 }: {
   mode: ThemeMode;
-  onToggle: (origin: { x: number; y: number }) => void;
+  onToggle: () => void;
 }) {
-  const btnRef = useRef<HTMLButtonElement>(null);
-
-  const handleClick = () => {
-    const rect = btnRef.current?.getBoundingClientRect();
-    const x = rect ? rect.left + rect.width / 2 : window.innerWidth - 28;
-    const y = rect ? rect.top + rect.height / 2 : 28;
-    onToggle({ x, y });
-  };
-
   return (
     <motion.button
-      ref={btnRef}
       id="theme-toggle-btn"
       type="button"
       className="icon-btn"
       title={THEME_LABELS[mode]}
       aria-label={THEME_LABELS[mode]}
-      onClick={handleClick}
+      onClick={onToggle}
       whileTap={{ scale: 0.9 }}
       transition={SPRING.micro}
     >

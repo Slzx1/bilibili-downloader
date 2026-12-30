@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { Settings } from "lucide-react";
 import {
   API,
   type AppSettings,
@@ -217,63 +216,30 @@ export default function App() {
     };
   }, []);
 
-  // Magic UI 风格：View Transitions 圆形扩散切换深浅色
-  const handleToggleTheme = useCallback(
-    (origin: { x: number; y: number }) => {
-      const idx = THEME_MODES.indexOf(themeModeRef.current);
-      const next = THEME_MODES[(idx + 1) % THEME_MODES.length];
-      try {
-        localStorage.setItem("vf_theme_mode", next);
-        localStorage.removeItem("vf_theme");
-      } catch {
-        // ignore
-      }
+  // 丝滑三态主题切换（规避 Android WebView ViewTransition 高分屏坐标缩放错位）
+  const themeAnimTimerRef = useRef<number | null>(null);
+  const handleToggleTheme = useCallback(() => {
+    const idx = THEME_MODES.indexOf(themeModeRef.current);
+    const next = THEME_MODES[(idx + 1) % THEME_MODES.length];
+    try {
+      localStorage.setItem("vf_theme_mode", next);
+      localStorage.removeItem("vf_theme");
+    } catch {
+      // ignore
+    }
 
-      const prevDark = document.documentElement.getAttribute("data-theme") === "dark";
-      const nextDark = next === "dark" || (next === "auto" && getSystemDark());
-      const doc = document as Document & {
-        startViewTransition?: (cb: () => void) => { ready: Promise<void> };
-      };
+    const root = document.documentElement;
+    root.classList.add("theme-switching");
+    if (themeAnimTimerRef.current) window.clearTimeout(themeAnimTimerRef.current);
+    themeAnimTimerRef.current = window.setTimeout(() => {
+      root.classList.remove("theme-switching");
+      themeAnimTimerRef.current = null;
+    }, 260);
 
-      const commit = () => {
-        setThemeMode(next);
-        applyDomTheme(next);
-      };
-
-      if (
-        prevDark !== nextDark &&
-        typeof doc.startViewTransition === "function" &&
-        !window.matchMedia("(prefers-reduced-motion: reduce)").matches
-      ) {
-        const maxRadius = Math.hypot(
-          Math.max(origin.x, window.innerWidth - origin.x),
-          Math.max(origin.y, window.innerHeight - origin.y)
-        );
-        const vt = doc.startViewTransition(commit);
-        vt.ready
-          .then(() => {
-            document.documentElement.animate(
-              {
-                clipPath: [
-                  `circle(0px at ${origin.x}px ${origin.y}px)`,
-                  `circle(${maxRadius}px at ${origin.x}px ${origin.y}px)`,
-                ],
-              },
-              {
-                duration: 420,
-                easing: "cubic-bezier(0.22, 1, 0.36, 1)",
-                pseudoElement: "::view-transition-new(root)",
-              }
-            );
-          })
-          .catch(() => {});
-      } else {
-        commit();
-      }
-      showToast(THEME_LABELS[next], "info");
-    },
-    [showToast]
-  );
+    setThemeMode(next);
+    applyDomTheme(next);
+    showToast(THEME_LABELS[next], "info");
+  }, [showToast]);
 
   // 数据加载
   const loadHistory = useCallback(async () => {
@@ -794,7 +760,6 @@ export default function App() {
   const hasAvatar = loggedIn && !!biliUser?.face;
   const hasYouTube =
     Array.isArray(settings.platforms) && settings.platforms.includes("youtube");
-  const showSettingsBtn = hasYouTube || crashLog.available;
 
   return (
     <MotionConfig reducedMotion="user">
@@ -861,21 +826,6 @@ export default function App() {
                   </span>
                 )}
               </motion.button>
-
-              {showSettingsBtn && (
-                <motion.button
-                  type="button"
-                  id="settings-btn"
-                  className="icon-btn"
-                  title={hasYouTube ? "设置" : "诊断与日志"}
-                  aria-label={hasYouTube ? "设置" : "诊断与日志"}
-                  whileTap={{ scale: 0.9 }}
-                  transition={SPRING.micro}
-                  onClick={() => setModalState({ open: true, tab: "network" })}
-                >
-                  <Settings size={17} strokeWidth={1.9} />
-                </motion.button>
-              )}
 
               <AnimatedThemeButton mode={themeMode} onToggle={handleToggleTheme} />
             </div>
