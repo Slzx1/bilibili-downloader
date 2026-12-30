@@ -212,3 +212,9 @@ data class BatchStatusResponse(
     val cancelled: Int = 0,
     val tasks: List<TaskStatus>
 )
+
+@Serializable
+data class CrashLogResponse(
+    val available: Boolean = false,
+    val log: String = ""
+)

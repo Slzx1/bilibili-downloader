@@ -134,7 +134,7 @@ class BiliParser(private val biliConfig: BiliConfig) {
         val targetPage = if (page != null && page >= 1) page else extractPageNum(resolvedUrl)
 
         val viewData = fetchViewApi(client, initBvid, initAid)
-        val data = viewData.getJSONObject("data")
+        val data = viewData.optJSONObject("data") ?: throw BiliError("视频数据为空或触发风控")
         val bvid = data.optString("bvid", "").ifEmpty { initBvid ?: "" }
         val aid = data.optLong("aid", initAid ?: 0L)
         val title = data.optString("title", "")
@@ -259,7 +259,7 @@ class BiliParser(private val biliConfig: BiliConfig) {
             }
             val (initBvid, initAid) = extractVideoId(resolved)
             val viewData = fetchViewApi(client, initBvid, initAid)
-            val data = viewData.getJSONObject("data")
+            val data = viewData.optJSONObject("data") ?: return listOf(ExpandedPageItem(url = resolved))
             val bvid = data.optString("bvid", "").ifEmpty { initBvid ?: "" }
             val title = data.optString("title", "")
             val rawPages = data.optJSONArray("pages")

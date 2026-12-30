@@ -53,6 +53,18 @@ def health():
     }
 
 
+@router.get("/debug/crash-log")
+def get_crash_log():
+    """崩溃日志读取（Android 原生端记录崩溃栈，桌面端返回空）。"""
+    return {"available": False, "log": ""}
+
+
+@router.delete("/debug/crash-log")
+def clear_crash_log():
+    """清空崩溃日志占位路由。"""
+    return {"available": False, "log": ""}
+
+
 @router.post("/parse")
 def parse(req: ParseRequest):
     """解析视频元数据：标题、封面、时长、清晰度、字幕与分P列表。"""

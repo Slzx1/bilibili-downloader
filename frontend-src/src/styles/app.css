@@ -1,5 +1,5 @@
 /* =========================================================
-   VideoFetcher - Studio Minimalist Design System
+   VideoFetcher / BV Loader - Studio Minimalist + Liquid Glass
    Light default + refined Dark mode (zero purple-on-dark)
    ========================================================= */
 
@@ -29,7 +29,7 @@
   --yt-soft: rgba(220, 38, 38, 0.1);
 
   --success: #059669;
-  --success-soft: rgba(5, 150, 105, 0.1);
+  --success-soft: rgba(5, 150, 105, 0.12);
   --error: #dc2626;
   --error-soft: rgba(220, 38, 38, 0.1);
   --warning: #d97706;
@@ -45,7 +45,7 @@
   --radius-lg: 16px;
   --radius-pill: 999px;
 
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --dur: 180ms;
   --container: 820px;
 }
@@ -88,6 +88,21 @@
   --shadow-modal: 0 28px 70px rgba(0, 0, 0, 0.6);
 }
 
+/* View Transitions API 圆形扩散切换主题（Magic UI） */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
 /* ---------- Base ---------- */
 *, *::before, *::after {
   box-sizing: border-box;
@@ -108,7 +123,7 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+  transition: background 220ms var(--ease), color 220ms var(--ease);
 }
 
 [hidden] {
@@ -145,7 +160,13 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 4px var(--accent);
 }
 
-/* ---------- Shell & Topbar ---------- */
+.rolling-num {
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: baseline;
+}
+
+/* ---------- Shell & Liquid Glass Topbar ---------- */
 .app-shell {
   min-height: 100vh;
   display: flex;
@@ -157,10 +178,23 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   top: 0;
   z-index: 40;
   padding-top: var(--safe-top, env(safe-area-inset-top, 0px));
-  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border-bottom: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.76);
+  backdrop-filter: blur(18px) saturate(165%);
+  -webkit-backdrop-filter: blur(18px) saturate(165%);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.65);
+}
+
+[data-theme="dark"] .topbar {
+  background: rgba(21, 24, 30, 0.76);
+  border-bottom-color: rgba(248, 250, 252, 0.09);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+/* Chromium / Android WebView 启用 SVG feDisplacementMap 液态玻璃边缘折射 */
+.has-liquid-glass .liquid-topbar {
+  backdrop-filter: url(#vf-liquid-bar) blur(16px) saturate(170%);
+  -webkit-backdrop-filter: url(#vf-liquid-bar) blur(16px) saturate(170%);
 }
 
 .topbar-inner {
@@ -186,6 +220,7 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   letter-spacing: -0.02em;
 }
 
+/* ---------- Motion layoutId 分段导航 ---------- */
 .nav-tabs {
   position: relative;
   display: inline-flex;
@@ -196,29 +231,8 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   border: 1px solid var(--border);
 }
 
-.nav-tabs .tab-indicator {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 0;
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-xs);
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0;
-  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 150ms var(--ease);
-}
-
-.nav-tabs .tab-indicator.is-ready {
-  opacity: 1;
-}
-
 .nav-tab {
   position: relative;
-  z-index: 1;
   border: none;
   background: transparent;
   color: var(--ink-secondary);
@@ -229,21 +243,71 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: color 200ms var(--ease), transform 120ms var(--ease);
+  transition: color 180ms var(--ease);
 }
 
-.nav-tab:hover {
-  color: var(--ink);
-}
-
-.nav-tab:active {
-  transform: scale(0.96);
-}
-
+.nav-tab:hover,
 .nav-tab.is-active {
   color: var(--ink);
 }
 
+.nav-tab-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs), inset 0 1px 0 rgba(255, 255, 255, 0.5);
+  z-index: 0;
+}
+
+[data-theme="dark"] .nav-tab-pill {
+  box-shadow: var(--shadow-xs), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.tab-label-text {
+  position: relative;
+  z-index: 1;
+}
+
+.segmented {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+}
+
+.seg-btn {
+  position: relative;
+  border: none;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  padding: 5px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 180ms var(--ease);
+}
+
+.seg-btn:hover,
+.seg-btn.is-active {
+  color: var(--ink);
+}
+
+.seg-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 6px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+  z-index: 0;
+}
+
+/* ---------- Topbar Actions ---------- */
 .topbar-actions {
   display: inline-flex;
   align-items: center;
@@ -269,16 +333,12 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), transform 120ms var(--ease);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 
 .account-pill:hover {
   background: var(--bg-subtle);
   border-color: var(--border-strong);
-}
-
-.account-pill:active {
-  transform: scale(0.95);
 }
 
 .account-pill.is-avatar-only {
@@ -305,13 +365,8 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   border: 2px solid var(--bg-surface);
 }
 
-.status-dot.is-online {
-  background: var(--success);
-}
-
-.status-dot.is-warn {
-  background: var(--warning);
-}
+.status-dot.is-online { background: var(--success); }
+.status-dot.is-warn { background: var(--warning); }
 
 .account-avatar {
   width: 100%;
@@ -319,7 +374,6 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   border-radius: 50%;
   object-fit: cover;
   display: block;
-  flex-shrink: 0;
 }
 
 .account-label {
@@ -340,16 +394,12 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform 120ms var(--ease);
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 
 .icon-btn:hover {
   background: var(--bg-subtle);
   color: var(--ink);
-}
-
-.icon-btn:active {
-  transform: scale(0.92);
 }
 
 .icon-btn-sm {
@@ -361,14 +411,16 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   animation: spin 0.7s linear infinite;
 }
 
-/* Theme icon visibility (3-state: auto / light / dark) */
-.icon-auto { display: block; }
-.icon-sun,
-.icon-moon { display: none; }
-[data-theme-mode="light"] .icon-auto { display: none; }
-[data-theme-mode="light"] .icon-sun { display: block; }
-[data-theme-mode="dark"] .icon-auto { display: none; }
-[data-theme-mode="dark"] .icon-moon { display: block; }
+.theme-icon-wrap,
+.copy-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.copy-btn.is-copied {
+  color: var(--success);
+}
 
 /* ---------- Main Container ---------- */
 .main-content {
@@ -378,8 +430,10 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   padding: 28px 20px calc(56px + var(--safe-bottom, env(safe-area-inset-bottom, 0px)));
 }
 
-.tab-panel {
-  animation: fadeUp 220ms var(--ease);
+.panel-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
 }
 
 /* ---------- Search / Parse Bar ---------- */
@@ -466,7 +520,7 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 .parse-submit {
   padding: 0 22px;
   border-radius: 10px;
-  min-width: 82px;
+  min-width: 86px;
 }
 
 /* ---------- Cards ---------- */
@@ -477,11 +531,6 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   border-radius: var(--radius-lg);
   padding: 20px;
   box-shadow: var(--shadow-sm);
-}
-
-.result-card {
-  margin-top: 16px;
-  animation: fadeUp 240ms var(--ease);
 }
 
 /* ---------- Video Header ---------- */
@@ -551,7 +600,7 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   color: var(--ink-secondary);
 }
 
-/* ---------- Blocks inside Result Card ---------- */
+/* ---------- Option Blocks ---------- */
 .option-block {
   margin-top: 18px;
   padding-top: 16px;
@@ -570,6 +619,9 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 
 .block-actions {
@@ -596,16 +648,13 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   background: var(--bg-subtle);
   cursor: pointer;
   user-select: none;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--ease);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
+    color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
 
 .format-chip:hover {
   background: var(--bg-hover);
   border-color: var(--border-strong);
-}
-
-.format-chip:active {
-  transform: scale(0.96);
 }
 
 .format-chip input {
@@ -637,7 +686,7 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   color: color-mix(in srgb, var(--accent) 80%, var(--ink-secondary));
 }
 
-/* ---------- Multi-Part (分P) Grid ---------- */
+/* ---------- Multi-Part Grid ---------- */
 .pages-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(195px, 1fr));
@@ -656,16 +705,12 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   border: 1px solid var(--border);
   background: var(--bg-subtle);
   cursor: pointer;
-  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), transform 120ms var(--ease);
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
   min-width: 0;
 }
 
 .page-chip:hover {
   background: var(--bg-hover);
-}
-
-.page-chip:active {
-  transform: scale(0.98);
 }
 
 .page-chip.is-checked {
@@ -707,7 +752,6 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   flex-shrink: 0;
 }
 
-/* ---------- Subtitles Row ---------- */
 .sub-row {
   display: flex;
   flex-wrap: wrap;
@@ -715,7 +759,7 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   gap: 6px;
 }
 
-/* ---------- Action Bar ---------- */
+/* ---------- Action Bar & Animate UI SpringSwitch ---------- */
 .action-bar {
   margin-top: 18px;
   padding-top: 16px;
@@ -731,8 +775,53 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 .toolbar-right {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   flex-wrap: wrap;
+}
+
+.spring-switch-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  font-size: 13px;
+  color: var(--ink-secondary);
+  transition: color 180ms var(--ease);
+}
+
+.spring-switch-wrap.is-checked {
+  color: var(--ink);
+}
+
+.spring-switch-track {
+  width: 34px;
+  height: 20px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  background: var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  transition: background 220ms var(--ease);
+  flex-shrink: 0;
+}
+
+.spring-switch-track.is-on {
+  background: var(--accent);
+  justify-content: flex-end;
+}
+
+.spring-switch-thumb {
+  height: 14px;
+  border-radius: var(--radius-pill);
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  display: block;
+}
+
+.spring-switch-label {
+  white-space: nowrap;
 }
 
 .toggle-check {
@@ -768,17 +857,25 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   cursor: pointer;
   white-space: nowrap;
   user-select: none;
+  text-decoration: none;
   transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
-    color var(--dur) var(--ease), transform 120ms var(--ease), opacity var(--dur) var(--ease);
-}
-
-.btn:active:not(:disabled) {
-  transform: scale(0.98);
+    color var(--dur) var(--ease), opacity var(--dur) var(--ease);
 }
 
 .btn:disabled {
-  opacity: 0.52;
+  opacity: 0.56;
   cursor: not-allowed;
+}
+
+.btn-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.btn-spinner {
+  animation: spin 0.75s linear infinite;
 }
 
 .btn-primary {
@@ -811,6 +908,11 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   color: var(--ink);
 }
 
+.btn-danger {
+  background: var(--error);
+  color: #ffffff;
+}
+
 .btn-danger-ghost {
   background: transparent;
   color: var(--error);
@@ -818,15 +920,6 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 
 .btn-danger-ghost:hover:not(:disabled) {
   background: var(--error-soft);
-}
-
-.btn-danger {
-  background: var(--error);
-  color: #ffffff;
-}
-
-.btn-danger:hover:not(:disabled) {
-  opacity: 0.9;
 }
 
 .btn-sm {
@@ -839,40 +932,18 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   height: 26px;
   padding: 0 9px;
   font-size: 12px;
+  border-radius: 6px;
 }
 
 .input,
 .textarea,
 .select {
-  width: 100%;
-  background: var(--bg-input);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   border-radius: var(--radius-sm);
+  background: var(--bg-input);
   color: var(--ink);
   outline: none;
   transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
-}
-
-.input {
-  height: 34px;
-  padding: 0 11px;
-  font-size: 13.5px;
-}
-
-.textarea {
-  padding: 12px 14px;
-  resize: vertical;
-  min-height: 132px;
-  line-height: 1.65;
-  font-size: 13.5px;
-}
-
-.select {
-  width: auto;
-  height: 34px;
-  padding: 0 28px 0 11px;
-  font-size: 13px;
-  cursor: pointer;
 }
 
 .input:focus,
@@ -882,12 +953,35 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-/* ---------- Pills / Badges ---------- */
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  font-size: 13px;
+}
+
+.textarea {
+  width: 100%;
+  padding: 12px 14px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  resize: vertical;
+  display: block;
+}
+
+.select {
+  height: 34px;
+  padding: 0 28px 0 10px;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+/* ---------- Pills ---------- */
 .pill {
   display: inline-flex;
   align-items: center;
-  height: 21px;
-  padding: 0 8px;
+  padding: 2px 8px;
   border-radius: var(--radius-pill);
   font-size: 11.5px;
   font-weight: 550;
@@ -896,45 +990,25 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   white-space: nowrap;
 }
 
-.pill-bilibili {
-  background: var(--bili-soft);
-  color: var(--bili);
+.pill-sm {
+  padding: 1px 7px;
+  font-size: 11px;
 }
 
-.pill-youtube {
-  background: var(--yt-soft);
-  color: var(--yt);
-}
-
-.pill-vip {
-  background: var(--bili-soft);
-  color: var(--bili);
-}
-
-.pill-completed {
-  background: var(--success-soft);
-  color: var(--success);
-}
-
-.pill-failed {
-  background: var(--error-soft);
-  color: var(--error);
-}
-
-.pill-pending,
+.pill-muted { color: var(--ink-muted); }
+.pill-bilibili { background: var(--bili-soft); color: var(--bili); }
+.pill-youtube { background: var(--yt-soft); color: var(--yt); }
+.pill-vip { background: var(--bili-soft); color: var(--bili); }
+.pill-completed { background: var(--success-soft); color: var(--success); }
+.pill-failed { background: var(--error-soft); color: var(--error); }
+.pill-cancelled { background: var(--bg-hover); color: var(--ink-muted); }
 .pill-downloading,
-.pill-merging {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
+.pill-merging { background: var(--accent-soft); color: var(--accent); }
+.pill-pending { background: var(--bg-hover); color: var(--ink-secondary); }
 
-/* ---------- Progress ---------- */
+/* ---------- Progress Panel + Magic UI Shimmer ---------- */
 .progress-panel {
-  margin-top: 16px;
-  padding: 14px 16px;
-  border-radius: var(--radius-md);
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
+  margin-top: 0;
 }
 
 .progress-top {
@@ -947,7 +1021,8 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 
 .progress-status {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 550;
+  color: var(--ink);
 }
 
 .progress-metrics {
@@ -960,12 +1035,12 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 }
 
 .progress-pct {
-  font-weight: 650;
+  font-weight: 600;
   color: var(--ink);
 }
 
 .progress-track {
-  width: 100%;
+  position: relative;
   height: 6px;
   border-radius: var(--radius-pill);
   background: var(--border-strong);
@@ -973,24 +1048,31 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 }
 
 .progress-fill {
+  position: relative;
   height: 100%;
-  width: 0%;
   border-radius: var(--radius-pill);
   background: var(--accent);
-  transition: width 240ms var(--ease);
+  overflow: hidden;
 }
 
-.progress-fill.is-completed {
-  background: var(--success);
+/* Magic UI 流光进度条微效 */
+.progress-fill.is-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.42) 50%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: progressShimmer 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
-.progress-fill.is-error {
-  background: var(--error);
-}
-
-.progress-fill.is-cancelled {
-  background: var(--ink-muted);
-}
+.progress-fill.is-completed { background: var(--success); }
+.progress-fill.is-error { background: var(--error); }
+.progress-fill.is-cancelled { background: var(--ink-muted); }
 
 .progress-error-row {
   margin-top: 10px;
@@ -1060,11 +1142,6 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 .count-err { color: var(--error) !important; }
 .count-muted { color: var(--ink-muted) !important; }
 
-.pill-cancelled {
-  background: var(--bg-hover);
-  color: var(--ink-muted);
-}
-
 .queue-list {
   margin-top: 12px;
   display: flex;
@@ -1085,7 +1162,7 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 .queue-item-top {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .queue-title {
@@ -1112,11 +1189,6 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
 }
 
 /* ---------- Independent Active Tasks ---------- */
-.active-tasks {
-  margin-top: 16px;
-  animation: fadeUp 220ms var(--ease);
-}
-
 .active-tasks-head {
   display: flex;
   align-items: center;
@@ -1136,7 +1208,6 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
   border: 1px solid var(--border);
-  animation: fadeUp 200ms var(--ease);
 }
 
 .active-task-head {
@@ -1178,82 +1249,13 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   color: var(--ink);
 }
 
-.active-task-card .progress-panel {
-  margin-top: 0;
-  padding: 0;
-  border: none;
-  background: transparent;
-}
-
-.active-task-card .batch-status {
-  margin-top: 0;
-  padding-top: 0;
-  border-top: none;
-}
-
-/* ---------- Library (History & Files) ---------- */
+/* ---------- Library ---------- */
 .library-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 16px;
-}
-
-.segmented {
-  position: relative;
-  display: inline-flex;
-  padding: 3px;
-  border-radius: 9px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-}
-
-.segmented .tab-indicator {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 0;
-  border-radius: 6px;
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-xs);
-  pointer-events: none;
-  z-index: 0;
-  opacity: 0;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 150ms var(--ease);
-}
-
-.segmented .tab-indicator.is-ready {
-  opacity: 1;
-}
-
-.seg-btn {
-  position: relative;
-  z-index: 1;
-  border: none;
-  background: transparent;
-  color: var(--ink-secondary);
-  font-size: 12.5px;
-  font-weight: 550;
-  padding: 5px 12px;
-  border-radius: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: color 200ms var(--ease), transform 120ms var(--ease);
-}
-
-.seg-btn:hover {
-  color: var(--ink);
-}
-
-.seg-btn:active {
-  transform: scale(0.96);
-}
-
-.seg-btn.is-active {
-  color: var(--ink);
+  margin-bottom: 14px;
 }
 
 .library-actions {
@@ -1270,6 +1272,12 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   margin-bottom: 8px;
   border-radius: var(--radius-sm);
   background: var(--bg-subtle);
+}
+
+.list-toolbar-lite {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 2px 4px;
 }
 
 .item-list {
@@ -1372,23 +1380,25 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   inset: 0;
   z-index: 80;
   background: rgba(15, 23, 42, 0.45);
-  backdrop-filter: blur(4px);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
-  animation: fadeIn 150ms var(--ease);
 }
 
 .modal-card {
   width: 100%;
-  max-width: 390px;
+  max-width: 396px;
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal);
   overflow: hidden;
-  animation: scaleIn 180ms var(--ease);
 }
 
 .modal-head {
@@ -1397,10 +1407,18 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   justify-content: space-between;
   padding: 14px 16px;
   border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
 }
 
 .modal-body {
   padding: 20px;
+  overflow-y: auto;
+}
+
+.settings-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
 .modal-heading {
@@ -1432,11 +1450,11 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   gap: 10px;
 }
 
-/* Account Profile */
+/* Account Profile & Multi-Account List */
 .account-profile {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 16px;
 }
 
 .profile-row {
@@ -1598,18 +1616,18 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   flex-shrink: 0;
 }
 
-.qr-back-row {
-  width: 100%;
-  display: flex;
-  justify-content: flex-start;
-}
-
 /* QR Login */
 .qr-panel {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 14px;
+}
+
+.qr-back-row {
+  width: 100%;
+  display: flex;
+  justify-content: flex-start;
 }
 
 .qr-box {
@@ -1625,7 +1643,8 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   overflow: hidden;
 }
 
-.qr-box svg {
+.qr-svg-wrap,
+.qr-svg-wrap svg {
   width: 100%;
   height: 100%;
   display: block;
@@ -1685,7 +1704,7 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   gap: 8px;
 }
 
-/* Proxy Settings */
+/* Settings & Crash Log */
 .field-group {
   display: flex;
   flex-direction: column;
@@ -1715,7 +1734,36 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   color: var(--ink-muted);
 }
 
-/* ---------- Toast（圆角磨砂灵动岛风格，始终位于顶栏下方不遮挡） ---------- */
+.crash-log-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.crash-log-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.crash-log-box {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+/* ---------- Liquid Glass Dynamic Island Toast（顶栏下方不遮挡） ---------- */
 .toast-container {
   position: fixed;
   top: calc(var(--topbar-h, calc(58px + var(--safe-top, env(safe-area-inset-top, 0px)))) + 10px);
@@ -1733,13 +1781,14 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   max-width: min(320px, calc(100vw - 32px));
   padding: 6px 13px 6px 10px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 255, 255, 0.82);
-  border: 1px solid rgba(15, 23, 42, 0.09);
-  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.10),
-    0 1px 3px rgba(15, 23, 42, 0.05),
-    inset 0 1px 0 rgba(255, 255, 255, 0.78);
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(15, 23, 42, 0.10);
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.11),
+    0 2px 6px rgba(15, 23, 42, 0.05),
+    inset 0 1px 0 rgba(255, 255, 255, 0.85),
+    inset 0 -1px 0 rgba(15, 23, 42, 0.04);
+  backdrop-filter: blur(18px) saturate(170%);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
   font-size: 12.5px;
   font-weight: 550;
   line-height: 1.35;
@@ -1749,36 +1798,22 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   align-items: center;
   gap: 8px;
   transform-origin: top center;
-  opacity: 0;
-  transform: translateY(-8px) scale(0.76, 0.78);
-  filter: blur(3px);
-  will-change: transform, opacity, filter;
-  transition: opacity 240ms cubic-bezier(0.4, 0, 1, 1),
-    transform 240ms cubic-bezier(0.4, 0, 1, 1),
-    filter 220ms cubic-bezier(0.4, 0, 1, 1);
   pointer-events: auto;
   cursor: pointer;
 }
 
 [data-theme="dark"] .toast {
-  background: rgba(24, 28, 36, 0.84);
-  border-color: rgba(248, 250, 252, 0.13);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.46),
-    0 1px 4px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: rgba(24, 28, 36, 0.80);
+  border-color: rgba(248, 250, 252, 0.14);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48),
+    0 2px 6px rgba(0, 0, 0, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.22);
 }
 
-.toast.show {
-  opacity: 1;
-  transform: translateY(0) scale(1);
-  filter: blur(0);
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 340ms cubic-bezier(0.22, 1.28, 0.36, 1),
-    filter 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.toast.is-morphing {
-  animation: islandMorph 260ms cubic-bezier(0.22, 1.28, 0.36, 1);
+.has-liquid-glass .liquid-island {
+  backdrop-filter: url(#vf-liquid-island) blur(16px) saturate(180%);
+  -webkit-backdrop-filter: url(#vf-liquid-island) blur(16px) saturate(180%);
 }
 
 .toast-text {
@@ -1794,7 +1829,6 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   flex-shrink: 0;
   background: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
-  transition: background 180ms var(--ease), box-shadow 180ms var(--ease);
 }
 
 .toast-success .toast-dot {
@@ -1807,30 +1841,14 @@ button:focus-visible, a:focus-visible, [role="tab"]:focus-visible, summary:focus
   box-shadow: 0 0 0 3px var(--error-soft);
 }
 
-/* ---------- Animations ---------- */
-@keyframes fadeUp {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes scaleIn {
-  from { opacity: 0; transform: scale(0.96); }
-  to { opacity: 1; transform: scale(1); }
-}
-
-@keyframes islandMorph {
-  0% { transform: translateY(0) scale(0.93, 0.94); }
-  55% { transform: translateY(0) scale(1.035, 1.02); }
-  100% { transform: translateY(0) scale(1); }
-}
-
+/* ---------- Keyframes ---------- */
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+@keyframes progressShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
 }
 
 /* ---------- Responsive (Mobile & Android WebView) ---------- */

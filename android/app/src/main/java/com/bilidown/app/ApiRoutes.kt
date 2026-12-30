@@ -108,6 +108,25 @@ fun Application.configureRoutes(
             }
             call.respondAsset(context, "frontend/js/$file", ContentType.Text.JavaScript)
         }
+        get("/assets/{file}") {
+            val file = call.parameters["file"] ?: ""
+            if (!isSafeAssetName(file)) {
+                call.respond(HttpStatusCode.BadRequest)
+                return@get
+            }
+            val ct = when (file.substringAfterLast('.', "").lowercase()) {
+                "js", "mjs" -> ContentType.Text.JavaScript
+                "css" -> ContentType.Text.CSS
+                "svg" -> ContentType.Image.SVG
+                "png" -> ContentType.Image.PNG
+                "jpg", "jpeg" -> ContentType.Image.JPEG
+                "webp" -> ContentType.parse("image/webp")
+                "woff2" -> ContentType.parse("font/woff2")
+                "json" -> ContentType.Application.Json
+                else -> ContentType.Application.OctetStream
+            }
+            call.respondAsset(context, "frontend/assets/$file", ct)
+        }
 
         // ===== API 路由 =====
         route("/api") {
@@ -121,6 +140,16 @@ fun Application.configureRoutes(
                         can_open_folder = false
                     )
                 )
+            }
+
+            get("/debug/crash-log") {
+                val log = CrashLogger.readLog(context)
+                call.respond(CrashLogResponse(available = true, log = log))
+            }
+
+            delete("/debug/crash-log") {
+                CrashLogger.clearLog(context)
+                call.respond(CrashLogResponse(available = true, log = ""))
             }
 
             get("/settings") {

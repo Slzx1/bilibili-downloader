@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="description" content="VideoFetcher - 简洁高效的哔哩哔哩与 YouTube 视频、分P及音频下载工具" />
+  <title>VideoFetcher</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f172a'/%3E%3Cpath d='M16 7v12m0 0l-4.5-4.5M16 19l4.5-4.5M9 23h14' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem("vf_theme_mode");
+        if (!mode) {
+          var legacy = localStorage.getItem("vf_theme");
+          if (legacy === "light" || legacy === "dark") {
+            mode = legacy;
+            localStorage.setItem("vf_theme_mode", mode);
+          } else {
+            mode = "auto";
+          }
+        }
+        if (mode !== "auto" && mode !== "light" && mode !== "dark") mode = "auto";
+        document.documentElement.setAttribute("data-theme-mode", mode);
+        var sysDark = (window.AndroidBridge && typeof window.AndroidBridge.isSystemDark === "function")
+          ? !!window.AndroidBridge.isSystemDark()
+          : !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var dark = mode === "dark" || (mode === "auto" && sysDark);
+        if (dark) document.documentElement.setAttribute("data-theme", "dark");
+      } catch (_) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

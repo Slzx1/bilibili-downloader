@@ -37,10 +37,8 @@ object MediaStorageHelper {
     )
 
     fun getFallbackPrivateDir(context: Context): File {
-        val dir = File(
-            context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
-            "BiliDownloads"
-        )
+        val base = context.getExternalFilesDir(Environment.DIRECTORY_MOVIES) ?: context.filesDir
+        val dir = File(base, "BiliDownloads")
         if (!dir.exists()) dir.mkdirs()
         return dir
     }

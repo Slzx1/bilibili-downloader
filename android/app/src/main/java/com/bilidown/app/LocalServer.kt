@@ -5,49 +5,76 @@ import io.ktor.server.cio.CIO
 import io.ktor.server.engine.ApplicationEngine
 import io.ktor.server.engine.embeddedServer
 import java.net.ServerSocket
+import kotlin.concurrent.thread
 
 class LocalServer(
     private val context: Context,
     private val onEnsureStoragePermission: suspend () -> Boolean = { true }
 ) {
 
+    @Volatile
     private var engine: ApplicationEngine? = null
+    @Volatile
     private var _port: Int = 0
 
     val port: Int get() = _port
 
+    @Synchronized
     fun start(): Int {
-        // 优先绑定固定本地端口，使 WebView localStorage（如深浅主题）跨重启保持；冲突时回退系统动态端口
-        _port = try {
-            ServerSocket(18923).use { it.localPort }
-        } catch (_: Exception) {
-            ServerSocket(0).use { it.localPort }
-        }
+        if (engine != null && _port > 0) return _port
 
-        val biliConfig = BiliConfig(context)
+        val appCtx = context.applicationContext
+        val biliConfig = BiliConfig(appCtx)
         val biliAuth = BiliAuth(biliConfig)
-        val historyManager = HistoryManager(context)
+        val historyManager = HistoryManager(appCtx)
         val biliParser = BiliParser(biliConfig)
-        val biliDownloader = BiliDownloader(context, biliParser, biliConfig)
+        val biliDownloader = BiliDownloader(appCtx, biliParser, biliConfig)
         val taskManager = TaskManager(biliParser, biliDownloader, historyManager)
 
-        engine = embeddedServer(CIO, host = "127.0.0.1", port = _port) {
-            configureRoutes(
-                context = context,
-                biliParser = biliParser,
-                biliAuth = biliAuth,
-                taskManager = taskManager,
-                historyManager = historyManager,
-                biliConfig = biliConfig,
-                onEnsureStoragePermission = onEnsureStoragePermission
-            )
-        }.also { it.start(wait = false) }
+        // 优先直接尝试固定端口 18923（保持 WebView localStorage 跨重启一致），避免 ServerSocket 探测后的竞态冲突
+        val candidates = mutableListOf(18923)
+        repeat(4) {
+            try {
+                ServerSocket(0).use { candidates.add(it.localPort) }
+            } catch (_: Exception) {}
+        }
 
-        return _port
+        var lastErr: Exception? = null
+        for (candidatePort in candidates.distinct()) {
+            try {
+                val srv = embeddedServer(CIO, host = "127.0.0.1", port = candidatePort) {
+                    configureRoutes(
+                        context = appCtx,
+                        biliParser = biliParser,
+                        biliAuth = biliAuth,
+                        taskManager = taskManager,
+                        historyManager = historyManager,
+                        biliConfig = biliConfig,
+                        onEnsureStoragePermission = onEnsureStoragePermission
+                    )
+                }
+                srv.start(wait = false)
+                engine = srv
+                _port = candidatePort
+                return _port
+            } catch (e: Exception) {
+                lastErr = e
+                CrashLogger.recordNonFatal(appCtx, "LocalServer", "Bind port $candidatePort failed", e)
+            }
+        }
+        throw IllegalStateException("本地服务启动失败：${lastErr?.message}", lastErr)
     }
 
+    @Synchronized
     fun stop() {
-        engine?.stop(500, 1000)
+        val current = engine ?: return
         engine = null
+        _port = 0
+        // 放到后台线程优雅关闭，避免主线程 onDestroy 阻塞或触发 ANR
+        thread(start = true, isDaemon = true, name = "local-server-stop") {
+            try {
+                current.stop(300, 800)
+            } catch (_: Exception) {}
+        }
     }
 }

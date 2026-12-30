@@ -415,6 +415,7 @@ class BiliDownloader(
                     } catch (_: Exception) {}
                 }
 
+                dest.parentFile?.mkdirs()
                 val raf = RandomAccessFile(dest, "rw")
                 try {
                     if (actualResume == 0L && dest.length() > 0L) {

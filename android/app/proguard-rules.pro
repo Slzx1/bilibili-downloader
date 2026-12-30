@@ -42,3 +42,8 @@
 # 保留 Kotlin 元数据（Ktor 反射查找路由需要）
 -keep class kotlin.Metadata { *; }
 -keepattributes RuntimeVisibleAnnotations,RuntimeVisibleParameterAnnotations,RuntimeVisibleTypeAnnotations
+
+# 显式保留 WebView @JavascriptInterface 方法，防止 R8 裁剪或重命名
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
